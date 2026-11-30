@@ -37,6 +37,7 @@ import {
   debugLog,
   declareSubagentIdentityUnavailable,
   disabled,
+  failedSearchPreferenceSnapshot,
   emptyQueryContext,
   emptyTaskShapeContext,
   formatContext,
@@ -78,6 +79,7 @@ import {
   userCorrectionCaptureDirective,
   valueEpisodeFromResponse,
   withoutPrivateKeySearch,
+  writeHookOutputAndExit,
 } from "./hook-core.mjs";
 
 // VS Code 1.133 names a subagent only in SubagentStart and SubagentStop.
@@ -240,8 +242,8 @@ export async function handleHookInput(input, options = {}) {
     userAgent: "@remembrance/vscode-plugin",
   }).catch(() => 0);
   // A search response or the hygiene read is the snapshot source when the
-  // prompt makes one; it never uses or writes the cached copy, so a failed
-  // read renders read_failed.
+  // prompt makes one; neither writes the cached copy, and only a failed
+  // search reads it.
   const organization = Boolean(resolveApiCredential(env).apiKey);
   // Decided before any search, as the search payload's project key is: a
   // search's background warm-up can create the local identity, and with it a
@@ -392,16 +394,28 @@ export async function handleHookInput(input, options = {}) {
     decision.reason,
     projectPath,
   );
+  let failure = null;
   const response = await queryRemembrance(payload, {
     env,
     fetchImpl,
     stderr: options.stderr,
+    onFailure: (reported) => {
+      failure = reported;
+    },
   });
   if (!response) {
     if (taskShape) recordEligibility(input, env, options);
     return respond(
-      outputForContext(unavailableQueryContext(env)),
-      snapshotFrom(null),
+      outputForContext(unavailableQueryContext(env, failure)),
+      organization
+        ? failedSearchPreferenceSnapshot({
+            failure,
+            runtime: "vs_code",
+            env,
+            projectPath,
+            reasons: { projectScopeUnread },
+          })
+        : null,
     );
   }
   // A search sent without a session read organization settings only; while
@@ -427,7 +441,8 @@ export async function handleHookInput(input, options = {}) {
     }) ?? emptyQueryContext(decision.reason, env);
   const output = outputForContext(context);
   const highMatch = highMatchFromResponse(response);
-  const queryFeedback = queryFeedbackTrackingFromResponse(response);
+  // An empty result owes no rating (V2-9).
+  const queryFeedback = matched ? queryFeedbackTrackingFromResponse(response) : null;
   // The cache holds no preference text (DESIGN 4.3), so a context with a
   // candidate's skill notes is searched again instead of cached.
   if (!/^Skill notes for /mu.test(context)) {
@@ -687,9 +702,7 @@ export async function main() {
     return;
   }
   const output = await handleHookInput(input);
-  if (output) {
-    process.stdout.write(`${JSON.stringify(output)}\n`);
-  }
+  await writeHookOutputAndExit(output ? `${JSON.stringify(output)}\n` : "");
 }
 
 if (isEntryScript(import.meta.url)) {

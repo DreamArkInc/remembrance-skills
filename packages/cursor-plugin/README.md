@@ -10,7 +10,7 @@ gets smarter, and the shared registry gets smarter with it.
 
 ## Install
 
-Cursor plugins are installed from **Cursor > Customize > Plugins** or from an
+Cursor plugins are installed from **Cursor › Customize › Plugins** or from an
 organization/team marketplace. Search for **Remembrance** after the plugin is
 published to your Cursor marketplace.
 
@@ -26,7 +26,7 @@ Copy rather than link: Cursor skips a symbolic link that points to a plugin
 elsewhere on disk. On Teams and Enterprise, local plugins load only when an
 administrator allows **Allow Local Plugin Imports**, which is off by default on
 Enterprise. Restart Cursor or run **Developer: Reload Window**, then open
-**Customize > Plugins** and enable Remembrance. With an organization key,
+**Customize › Plugins** and enable Remembrance. With an organization key,
 finish with
 [Highly Recommended: approve private submissions](#highly-recommended-approve-private-submissions).
 

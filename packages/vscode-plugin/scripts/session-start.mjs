@@ -54,14 +54,18 @@ export async function handleSessionStart(input, options = {}) {
     "Run run_connection_doctor if setup seems incomplete. It verifies the active connection and gives one exact next step. If that tool is absent, report partial activation, update or reinstall the plugin, and reload VS Code.";
   const hostVersion = String(input?.vscode_version ?? input?.version ?? "");
   // Runs beside the requests below; on compaction it reads only its cache.
-  const sessionSkills = sessionSkillsDirective(
-    {
-      source: input?.source,
-      nativeSessionId: input?.session_id,
-      fetchImpl: options.fetchImpl ?? fetch,
-    },
-    env,
-  ).catch(() => null);
+  // A subagent's compaction carries its agent_id and gets none: the session
+  // skills belong to the main session.
+  const sessionSkills = input?.agent_id
+    ? null
+    : sessionSkillsDirective(
+        {
+          source: input?.source,
+          nativeSessionId: input?.session_id,
+          fetchImpl: options.fetchImpl ?? fetch,
+        },
+        env,
+      ).catch(() => null);
   // Every source, compaction included, warms the session the preference read
   // below uses.
   const warmup = (options.warmSession ?? warmPrincipalSession)(

@@ -400,14 +400,17 @@ export const Remembrance = async (context = {}) => {
           },
           env,
         ).catch(() => null),
-        (context.clientUpdateCheck ?? checkForClientUpdate)(
-          {
-            surface: SURFACE,
-            currentVersion: version,
-            fetchImpl: context.fetchImpl,
-          },
-          env,
-        ).catch(() => null),
+        // A subagent's child session cannot ask the user about an update.
+        info?.parentID
+          ? null
+          : (context.clientUpdateCheck ?? checkForClientUpdate)(
+              {
+                surface: SURFACE,
+                currentVersion: version,
+                fetchImpl: context.fetchImpl,
+              },
+              env,
+            ).catch(() => null),
       ]);
       if (!active()) return;
       if (clientUpdate?.notice) {

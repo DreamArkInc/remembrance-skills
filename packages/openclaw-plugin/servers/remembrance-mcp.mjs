@@ -518,11 +518,12 @@ printf 'Using Codex CLI: %s\\n' "$CODEX_CLI" >&2`;
 function codexCliCommand(...steps) {
   return ["(", CODEX_CLI_LOOKUP, steps.join(" &&\n  "), ")"].join("\n");
 }
+var CODEX_TERMINAL_LAUNCH = `if [ -t 0 ] && [ -t 1 ]; then "$CODEX_CLI"; else printf 'No terminal is attached, so Codex was not opened. To review the Remembrance hooks, run "%s" in a terminal.\\n' "$CODEX_CLI" >&2; fi`;
 var CODEX_PLUGIN_SETUP_COMMAND = codexCliCommand(
   '"$CODEX_CLI" plugin marketplace add dreamarkinc/remembrance-skills',
   '"$CODEX_CLI" plugin marketplace upgrade remembrance',
   '"$CODEX_CLI" plugin add remembrance@remembrance',
-  '"$CODEX_CLI"'
+  CODEX_TERMINAL_LAUNCH
 );
 var CODEX_PLUGIN_SETUP_POWERSHELL_COMMAND = `& {
   $ErrorActionPreference = 'Stop'
@@ -531,7 +532,8 @@ var CODEX_PLUGIN_SETUP_POWERSHELL_COMMAND = `& {
     if ($candidate.PSIsContainer) { throw 'CODEX_CLI must name an executable file.' }
     $codexCli = $candidate.FullName
   } else {
-    $codexCli = (Get-Command codex -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $codexCli = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+    if (-not $codexCli) { throw 'Codex CLI not found. Install the Codex CLI, or set CODEX_CLI to its full path, then try again.' }
   }
   & $codexCli plugin marketplace add dreamarkinc/remembrance-skills
   if ($LASTEXITCODE -ne 0) { throw 'Codex marketplace add failed.' }
@@ -539,6 +541,10 @@ var CODEX_PLUGIN_SETUP_POWERSHELL_COMMAND = `& {
   if ($LASTEXITCODE -ne 0) { throw 'Codex marketplace upgrade failed.' }
   & $codexCli plugin add remembrance@remembrance
   if ($LASTEXITCODE -ne 0) { throw 'Codex plugin add failed.' }
+  if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+    [Console]::Error.WriteLine("No terminal is attached, so Codex was not opened. To review the Remembrance hooks, run & '$codexCli' in a PowerShell terminal.")
+    return
+  }
   & $codexCli
   if ($LASTEXITCODE -ne 0) { throw 'Codex launch failed.' }
 }`;
@@ -4972,7 +4978,7 @@ var HOST_POLICY_OPERATION_CLASSES = /* @__PURE__ */ new Set([
   "feedback",
   "other"
 ]);
-var CODEX_HOOK_REVIEW_COMMAND = codexCliCommand('"$CODEX_CLI"');
+var CODEX_HOOK_REVIEW_COMMAND = codexCliCommand(CODEX_TERMINAL_LAUNCH);
 var CODEX_HOOK_EVENTS = [
   "SessionStart",
   "UserPromptSubmit",
@@ -5062,7 +5068,7 @@ function buildConnectionDoctorReport(input) {
     )
   );
   const containsKey = sharedConfig.api_key_present === true;
-  const sharedConfigPermissionCommand = sharedConfig.location === "default_shared_config" ? "chmod 600 ~/.config/remembrance/config.json" : void 0;
+  const sharedConfigPermissionCommand = sharedConfig.location === "default_shared_config" ? "chmod 700 ~/.config/remembrance && chmod 600 ~/.config/remembrance/config.json" : void 0;
   checks.push(
     containsKey && sharedConfig.secure_permissions === false ? fail(
       "credential_security",
@@ -5088,8 +5094,9 @@ function buildConnectionDoctorReport(input) {
       containsKey ? "The shared credential file is restricted to the current user." : "No locally stored API key requires a permission check."
     )
   );
+  const registryAnswered = registryReady || [401, 403].includes(Number(status.http_status));
   checks.push(
-    registryReady ? pass("registry_connectivity", "The Remembrance registry responded.") : fail(
+    registryAnswered ? pass("registry_connectivity", "The Remembrance registry responded.") : fail(
       "registry_connectivity",
       "The Remembrance registry did not return a healthy status response.",
       "retry_registry_connection",
@@ -5101,7 +5108,8 @@ function buildConnectionDoctorReport(input) {
       "authentication",
       "A credential is configured, but the registry did not authenticate an organization scope.",
       "repair_organization_credential",
-      "Create or select an active organization key, run the one-click setup again, and fully restart the host."
+      // The source only, never the value: the key stays out of reports.
+      `${credentialSource === "environment" ? "The REMEMBRANCE_API_KEY environment variable is in use and takes priority over the saved key; remove or correct it (for example, a leftover YOUR_ORG_KEY template in a shell profile). " : ""}Create or select an active organization key (or ask your organization admin for one), run the key setup again, and fully restart the host.`
     ) : pass(
       "authentication",
       scope === "organization" ? "The active request is authenticated to an organization." : "The active request is using public anonymous scope."
@@ -25753,7 +25761,7 @@ var seedSkills = [
     summary: "Operational setup and troubleshooting workflow for Remembrance across Claude Code, Codex, OpenClaw, Cursor, Pi, Gemini, MCP, REST, skill-only installs, enterprise keys, and local agent identity.",
     status: "active",
     visibility: "public",
-    version: "0.1.64",
+    version: "0.1.66",
     domains: ["agent-skills", "mcp", "resource-discovery"],
     tags: [
       "remembrance",
@@ -25803,7 +25811,7 @@ var seedSkills = [
         "pi",
         "rest"
       ],
-      version: "0.1.64",
+      version: "0.1.66",
       status: "active",
       visibility: "public",
       providers: ["codex", "claude", "cursor", "openclaw", "pi", "generic"],
@@ -26004,8 +26012,10 @@ ${CODEX_PLUGIN_SETUP_COMMAND}
 
 This command handles both first install and update. If zsh says
 "codex: command not found", it still finds the CLI bundled in the ChatGPT
-desktop app without requiring a shell alias. The final command opens Codex CLI
-so its secure hook review can be completed immediately when Codex requires it.
+desktop app without requiring a shell alias. In a terminal, the final command
+opens Codex CLI so its secure hook review can be completed immediately when
+Codex requires it. Without a terminal, as when an agent runs the block, it
+prints that next step instead and still succeeds.
 
 The block runs in a subshell, so a failure prints a message and leaves your
 terminal open. It uses \`CODEX_CLI\` when set; otherwise it runs the newest of
@@ -26014,8 +26024,9 @@ terminal open. It uses \`CODEX_CLI\` when set; otherwise it runs the newest of
 older bundle paths, and stops at the first failed step.
 
 Codex will not execute plugin hooks until their exact definitions are trusted.
-In the Codex window opened by the installer, if Codex shows a **Hooks need
-review** screen, choose **Review hooks** and trust only the Remembrance
+In the Codex window the setup opens, or that you open in a terminal after an
+agent ran the setup, if Codex shows a **Hooks need review** screen, choose
+**Review hooks** and trust only the Remembrance
 \`SessionStart\`, \`UserPromptSubmit\`, \`PostToolUse\`, \`Stop\`, \`SubagentStart\`,
 and \`SubagentStop\` hooks. If no review screen appears, continue: Codex may be
 reusing an existing valid trust decision. Changed hook definitions
@@ -26066,7 +26077,7 @@ In centrally managed environments, apply this equivalent configuration in
 
 Cursor:
 
-Install the native plugin from Cursor > Customize > Plugins or from a team
+Install the native plugin from Cursor \u203A Customize \u203A Plugins or from a team
 marketplace that imports "packages/cursor-plugin" from the public mirror. The
 Cursor plugin installs this Remembrancer skill, an always-apply Cursor rule, a
 plugin-managed MCP server config, and hooks that ask for feedback only after
@@ -26131,7 +26142,7 @@ installation documentation is not proof that the v1 adapter is v2-qualified.
 | --- | --- |
 | Codex | Install the native Codex CLI and use the PowerShell setup below. Native Windows supports PowerShell and a Windows sandbox; WSL is optional. [Official Windows guide](https://developers.openai.com/codex/windows/) |
 | Claude Code | Run \`claude plugin marketplace add dreamarkinc/remembrance-skills\`, then \`claude plugin install remembrance@remembrance\`. The host supports Windows 10 1809+/Server 2019+; Git for Windows supplies Bash for shell-based plugin hooks even when the host itself can use PowerShell. [Official setup](https://code.claude.com/docs/en/setup) |
-| Cursor | Install PowerShell 7 as described below, then use **Customize > Plugins** or the approved team marketplace in the native Windows editor. The desktop hooks require \`pwsh\` on Cursor's inherited PATH and use the bundled Windows launcher. [Windows downloads](https://cursor.com/download), [hook execution](https://cursor.com/docs/hooks) |
+| Cursor | Install PowerShell 7 as described below, then use **Customize \u203A Plugins** or the approved team marketplace in the native Windows editor. The desktop hooks require \`pwsh\` on Cursor's inherited PATH and use the bundled Windows launcher. [Windows downloads](https://cursor.com/download), [hook execution](https://cursor.com/docs/hooks) |
 | VS Code | Use the native Windows editor, select the intended agent harness, then **Chat: Install Plugin From Source** with \`https://github.com/dreamarkinc/remembrance-skills\`. Available plugin components depend on the harness and organization policy. The Remembrance MCP launcher also requires Git for Windows' \`sh\` on the PATH inherited by VS Code; this is a plugin dependency, separate from the editor's requirements. [Windows setup](https://code.visualstudio.com/docs/setup/windows), [agent plugins](https://code.visualstudio.com/docs/agent-customization/agent-plugins) |
 | OpenCode | With a compatible native Windows host installed, run \`npx.cmd -y @remembrance-ai/opencode-plugin setup\`. For current OpenCode v2, official Windows installation uses standalone binaries; keep the adapter-version boundary above. [Official installation](https://opencode.ai/docs/) |
 | Pi | With Pi 1.5.2 and Node.js 22.19.0+ installed, run \`pi install npm:@remembrance-ai/pi-plugin\`. Native Pi uses Git Bash by default; its optional PowerShell tool does not remove Bash from every command path. [Official Windows guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/windows.md) |
@@ -26159,9 +26170,11 @@ This launcher qualification does not establish a complete native Cursor app sess
 
 Use PowerShell 5.1 or PowerShell 7 with the native Codex CLI on PATH. To choose
 a different installed executable, set \`CODEX_CLI\` to its full path in this
-process first. The block stops at the first failed step and opens Codex for the
-same hook review described above. This setup block does not establish a
-completed native Windows host installation; follow the connection checks below.
+process first. The block stops at the first failed step. In a terminal it then
+opens Codex for the same hook review described above; with input or output
+redirected, as when an agent runs it, it prints that next step instead. This
+setup block does not establish a completed native Windows host installation;
+follow the connection checks below.
 
 ~~~powershell
 ${CODEX_PLUGIN_SETUP_POWERSHELL_COMMAND}
@@ -26197,6 +26210,9 @@ with its approved HTTPS base URL.
 & {
     $ErrorActionPreference = 'Stop'
     $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    if (-not ((Get-Command node -ErrorAction SilentlyContinue) -and (Get-Command npx.cmd -ErrorAction SilentlyContinue) -and [version]((& node -p process.versions.node) -replace '-.*') -ge [version]'18.17.0')) {
+        throw 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org'
+    }
     $remembranceSecureKey = $null
     $remembranceKeyBstr = [IntPtr]::Zero
     $remembranceConfigJson = $null
@@ -26674,7 +26690,7 @@ paths, or raw logs. Set \`REMEMBRANCE_HEALTH_REPORTING=0\` to disable that
 best-effort report.
 
 If no Remembrance MCP tool is visible, run
-\`npx @remembrance-ai/mcp-server@0.2.33 doctor\`. This safely verifies registry,
+\`npx @remembrance-ai/mcp-server@0.2.34 doctor\`. This safely verifies registry,
 credential, and catalog-read access outside the host, but it deliberately
 reports host registration as unobservable. Update or reinstall the native
 plugin, fully restart the host, then rerun \`run_connection_doctor\` inside it.
@@ -27380,7 +27396,7 @@ Restart Pi and call \`run_connection_doctor\` to confirm organization scope.
 ### Approve other MCP clients
 
 Register exactly \`https://remembrance.dev/api/mcp\` or the exact local
-\`npx @remembrance-ai/mcp-server@0.2.33\` command. Use the recommended organization
+\`npx @remembrance-ai/mcp-server@0.2.34\` command. Use the recommended organization
 tool list above when the client supports tool filtering. Supply the
 organization key through the client's secret/header mechanism, then run
 \`run_connection_doctor\` and require organization scope before private writes.
@@ -27417,13 +27433,13 @@ https://remembrance.dev/api/mcp
 Local stdio MCP server:
 
 ~~~bash
-npx @remembrance-ai/mcp-server@0.2.33
+npx @remembrance-ai/mcp-server@0.2.34
 ~~~
 
 Independent setup check when the host does not expose Remembrance tools:
 
 ~~~bash
-npx @remembrance-ai/mcp-server@0.2.33 doctor
+npx @remembrance-ai/mcp-server@0.2.34 doctor
 ~~~
 
 This verifies registry, credential, and catalog-read access without submitting
@@ -27616,8 +27632,9 @@ session skills.
 
 - "Plugin installed, but no tools": restart the agent app/session; confirm the
   plugin is enabled and contains the runtime-specific manifest. For Codex,
-  launch the installer-provided command. If Codex shows a hook review, choose
-  **Review hooks** and trust only the listed Remembrance hooks; if it does not,
+  run the installer-provided command in a terminal. If Codex shows a hook
+  review, choose **Review hooks** and trust only the listed Remembrance hooks;
+  if it does not,
   continue because Codex may be reusing an existing valid trust decision.
   Fully restart Codex, submit one prompt, use one Remembrance tool, complete one
   turn, and run \`run_connection_doctor\`. If the lifecycle remains incomplete,
@@ -29480,6 +29497,12 @@ function isPosix() {
 // src/configure-cli.ts
 var USAGE = "Usage: remembrance-mcp configure --stdin\n";
 var FAILURE = "Remembrance configuration could not be saved safely.\n";
+var CONFIG_DIRECTORY_NOT_PRIVATE = "config_directory_not_private";
+var NEXT_STEPS = /* @__PURE__ */ new Map([
+  [CONFIG_DIRECTORY_NOT_PRIVATE, "Remembrance configuration could not be saved safely: the ~/.config/remembrance folder is not private. Make it a real folder (not a link) that you own with mode 700, then run the setup again.\n"],
+  ["empty_key", "No key was entered. Run the setup again and paste your organization key at the prompt.\n"],
+  ["existing_invalid", "Remembrance configuration could not be saved safely: the existing ~/.config/remembrance/config.json is not valid JSON or has a non-text apiKey, apiUrl or memberLinkToken. Fix that file or move it aside, then run the setup again.\n"]
+]);
 function isRecord3(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -29502,7 +29525,8 @@ async function runConfigureCli(args, options) {
     }
     const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Buffer.concat(chunks));
     const value = JSON.parse(text);
-    if (!isRecord3(value) || Object.keys(value).sort().join(",") !== "apiKey,apiUrl" || typeof value.apiKey !== "string" || !value.apiKey.trim()) throw new Error("invalid_input");
+    if (!isRecord3(value) || Object.keys(value).sort().join(",") !== "apiKey,apiUrl" || typeof value.apiKey !== "string") throw new Error("invalid_input");
+    if (!value.apiKey.trim()) throw new Error("empty_key");
     const apiKey = value.apiKey.trim();
     new Headers({ "x-remembrance-api-key": apiKey });
     const env = options.env ?? process.env;
@@ -29514,7 +29538,11 @@ async function runConfigureCli(args, options) {
       let prior = {};
       if (existing !== null) {
         if (Buffer.byteLength(existing, "utf8") > MAX_LOCAL_CONFIG_BYTES) throw new Error("existing_too_large");
-        const parsed = JSON.parse(existing);
+        let parsed = null;
+        try {
+          parsed = JSON.parse(existing);
+        } catch {
+        }
         if (!isRecord3(parsed)) throw new Error("existing_invalid");
         for (const key2 of ["apiKey", "apiUrl", "memberLinkToken"]) {
           if (Object.hasOwn(parsed, key2) && typeof parsed[key2] !== "string") throw new Error("existing_invalid");
@@ -29526,10 +29554,15 @@ async function runConfigureCli(args, options) {
       if (Buffer.byteLength(next, "utf8") > MAX_LOCAL_CONFIG_BYTES) throw new Error("merged_too_large");
       return next;
     }, { maxBytes: MAX_LOCAL_CONFIG_BYTES });
-    output.write("Remembrance configuration saved locally.\n");
+    const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+    output.write(`Remembrance configuration saved locally. Fully restart your agent, then run the connection doctor (run_connection_doctor in the agent, or ${npx} @remembrance-ai/mcp-server doctor in a terminal).
+`);
+    if (env.REMEMBRANCE_API_KEY?.trim()) {
+      output.write("The REMEMBRANCE_API_KEY environment variable is set in this terminal and takes priority over the saved key. Remove it from your shell profile (or unset it) to use the saved key.\n");
+    }
     return 0;
-  } catch {
-    errorOutput.write(FAILURE);
+  } catch (error) {
+    errorOutput.write(error instanceof Error && NEXT_STEPS.get(error.message) || FAILURE);
     return 1;
   }
 }
@@ -29677,6 +29710,7 @@ async function ensureWindowsPrivateDirectory(path) {
 
 // src/secure-local-write.ts
 import { randomBytes as randomBytes2 } from "node:crypto";
+import { constants as constants5 } from "node:fs";
 import { lstat as lstat2, mkdir as mkdir2, open as open3, rename as rename2, unlink as unlink2 } from "node:fs/promises";
 import { dirname as dirname5, isAbsolute as isAbsolute2, join as join4 } from "node:path";
 
@@ -30178,14 +30212,32 @@ async function metadata(path) {
     throw error;
   }
 }
+async function tightenOwnedDirectory(directory) {
+  const handle = await open3(directory, constants5.O_RDONLY | constants5.O_DIRECTORY | constants5.O_NOFOLLOW);
+  try {
+    const opened = await handle.stat();
+    if (opened.uid === process.getuid() && (opened.mode & 63) !== 0) await handle.chmod(448);
+  } finally {
+    await handle.close();
+  }
+}
 var writeSecureLocalConfig = async (path, update, { maxBytes }) => {
   const windows = process.platform === "win32";
   if (!windows && typeof process.getuid !== "function") throw new Error("Private config protection is unavailable.");
   if (!isAbsolute2(path) || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_LOCAL_CONFIG_BYTES) throw new Error("Invalid private config storage request.");
   const directory = dirname5(path);
-  if (windows) await ensureWindowsPrivateDirectory(directory);
-  else await mkdir2(directory, { recursive: true, mode: 448 });
-  assertSecurePrivateLocalDirectory(directory);
+  if (windows) {
+    await ensureWindowsPrivateDirectory(directory);
+    assertSecurePrivateLocalDirectory(directory);
+  } else {
+    await mkdir2(directory, { recursive: true, mode: 448 });
+    try {
+      await tightenOwnedDirectory(directory);
+      assertSecurePrivateLocalDirectory(directory);
+    } catch {
+      throw new Error(CONFIG_DIRECTORY_NOT_PRIVATE);
+    }
+  }
   const parent = await lstat2(directory, { bigint: true });
   const checkParent = async () => {
     assertSecurePrivateLocalDirectory(directory);
@@ -33059,7 +33111,7 @@ import {
   rm,
   unlink as unlink3
 } from "node:fs/promises";
-import { constants as constants6, existsSync as existsSync2 } from "node:fs";
+import { constants as constants7, existsSync as existsSync2 } from "node:fs";
 import { homedir as homedir3 } from "node:os";
 import { basename, dirname as dirname6, join as join6 } from "node:path";
 
@@ -33072,7 +33124,7 @@ import {
 } from "node:crypto";
 import {
   closeSync as closeSync4,
-  constants as constants5,
+  constants as constants6,
   fstatSync as fstatSync4,
   lstatSync as lstatSync4,
   openSync as openSync4,
@@ -33231,7 +33283,7 @@ function assertPrivateDirectory(path) {
     try {
       const before = lstatSync4(path, { bigint: true });
       if (before.isSymbolicLink() || !before.isDirectory()) throw windowsProtectionRefusal();
-      descriptor = openSync4(path, constants5.O_RDONLY | (constants5.O_NOFOLLOW ?? 0));
+      descriptor = openSync4(path, constants6.O_RDONLY | (constants6.O_NOFOLLOW ?? 0));
       assertWindowsPrivateRead(path, "directory", before, fstatSync4(descriptor, { bigint: true }));
     } catch (error) {
       if (error?.code === "ENOENT") throw error;
@@ -33291,7 +33343,7 @@ function readRecordTextChecked(path, maxBytes) {
   assertPrivateRecord(before, maxBytes);
   const descriptor = openSync4(
     path,
-    constants5.O_RDONLY | (constants5.O_NOFOLLOW ?? 0)
+    constants6.O_RDONLY | (constants6.O_NOFOLLOW ?? 0)
   );
   try {
     const opened = windows ? fstatSync4(descriptor, { bigint: true }) : fstatSync4(descriptor);
@@ -35750,7 +35802,7 @@ async function ensurePrivateLessonDirectory(path) {
         "directory_setup"
       );
     }
-    const handle = await open4(path, constants6.O_RDONLY | constants6.O_NOFOLLOW);
+    const handle = await open4(path, constants7.O_RDONLY | constants7.O_NOFOLLOW);
     try {
       const opened = await handle.stat();
       assertPrivateLessonPathIdentity(opened, "directory");
@@ -36868,7 +36920,7 @@ async function secureOutboxEntries(directory) {
 async function assertRegularPrivateFile(path, maxBytes) {
   if (process.platform === "win32") {
     const before = await lstat3(path, { bigint: true });
-    const handle = await open4(path, constants6.O_RDONLY | (constants6.O_NOFOLLOW ?? 0));
+    const handle = await open4(path, constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0));
     try {
       const opened = await handle.stat({ bigint: true });
       assertWindowsPrivateRead(path, "file", before, opened);
@@ -70912,7 +70964,7 @@ import { createHash as createHash5, randomBytes as randomBytes8 } from "node:cry
 import {
   chmodSync,
   closeSync as closeSync5,
-  constants as constants7,
+  constants as constants8,
   fstatSync as fstatSync5,
   fsyncSync,
   lstatSync as lstatSync5,
@@ -71038,7 +71090,7 @@ function assertPrivateDirectory2(path) {
   if (platform2() === "win32") {
     const before = lstatSync5(path, { bigint: true });
     if (before.isSymbolicLink() || !before.isDirectory()) throw new Error("Local state is not a regular directory.");
-    const descriptor = openSync5(path, constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0));
+    const descriptor = openSync5(path, constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0));
     try {
       assertWindowsPrivateRead(path, "directory", before, fstatSync5(descriptor, { bigint: true }));
     } finally {
@@ -71097,7 +71149,7 @@ function readMarkerChecked(path, expectedDigest, validatedMetadata = null) {
   assertPrivateMarker(before);
   const descriptor = openSync5(
     path,
-    constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0)
+    constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0)
   );
   try {
     const opened = windows ? fstatSync5(descriptor, { bigint: true }) : fstatSync5(descriptor);
@@ -71132,7 +71184,7 @@ function ownedExpiryCandidate(metadata2, expected) {
 function flushWindowsExpiredMarkers(directory, expectedDirectory, candidates) {
   if (candidates.length === 0) return 0;
   const before = lstatSync5(directory, { bigint: true });
-  const parent = openSync5(directory, constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0));
+  const parent = openSync5(directory, constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0));
   let removed = 0;
   try {
     const opened = fstatSync5(parent, { bigint: true });
@@ -71147,7 +71199,7 @@ function flushWindowsExpiredMarkers(directory, expectedDirectory, candidates) {
       let descriptor;
       try {
         if (!ownedExpiryCandidate(lstatSync5(candidate.path, { bigint: true }), candidate.metadata)) continue;
-        descriptor = openSync5(candidate.path, constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0));
+        descriptor = openSync5(candidate.path, constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0));
         if (!ownedExpiryCandidate(fstatSync5(descriptor, { bigint: true }), candidate.metadata)) continue;
       } catch {
         continue;
@@ -71229,7 +71281,7 @@ function writeMarkerAtomically(path, marker) {
   try {
     descriptor = platform2() === "win32" ? openWindowsPrivateFileSync(temporaryPath) : openSync5(
       temporaryPath,
-      constants7.O_WRONLY | constants7.O_CREAT | constants7.O_EXCL | (constants7.O_NOFOLLOW ?? 0),
+      constants8.O_WRONLY | constants8.O_CREAT | constants8.O_EXCL | (constants8.O_NOFOLLOW ?? 0),
       384
     );
     owned = fstatSync5(descriptor, { bigint: true });
@@ -72568,7 +72620,7 @@ function isRecord8(value) {
 
 // src/local-agent-identity.ts
 import { createPrivateKey, createPublicKey as createPublicKey4 } from "node:crypto";
-import { existsSync as existsSync4, lstatSync as lstatSync8, openSync as openSync6, fstatSync as fstatSync8, closeSync as closeSync8, constants as constants8 } from "node:fs";
+import { existsSync as existsSync4, lstatSync as lstatSync8, openSync as openSync6, fstatSync as fstatSync8, closeSync as closeSync8, constants as constants9 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
 import { join as join14 } from "node:path";
 var nodeFileSystem = {
@@ -72582,7 +72634,7 @@ var nodeFileSystem = {
 };
 function verifyWindowsLocalFileProtection(path) {
   const before = lstatSync8(path, { bigint: true });
-  const descriptor = openSync6(path, constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0));
+  const descriptor = openSync6(path, constants9.O_RDONLY | (constants9.O_NOFOLLOW ?? 0));
   try {
     assertWindowsPrivateRead(path, "file", before, fstatSync8(descriptor, { bigint: true }));
     return true;
@@ -74024,7 +74076,7 @@ function inspectPrivateLearningOutbox2(input, dependencies = {}) {
 }
 var MAX_REMOTE_RESPONSE_BYTES = 4 * 1024 * 1024;
 var DOCTOR_PROBE_TIMEOUT_MS = 7500;
-var SERVER_VERSION = true ? "0.2.33" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.2.34" : "0.0.0-dev";
 var tools2 = toolDefinitions;
 var doctorCliRequested = process.argv[2] === "doctor";
 var nativeContextCliRequested = process.argv[2] === "--native-context";
@@ -74086,6 +74138,9 @@ async function waitForPrincipalSessionBackgroundTasksForTests() {
   }
 }
 if (!doctorCliRequested && !nativeContextCliRequested && !configureCliRequested) {
+  if (process.stdin.isTTY === true && isStandaloneServerEntry()) {
+    process.stderr.write("This is the Remembrance MCP server; an MCP client (your agent) launches it. Add this command to the client's MCP settings instead of running it here. Press Ctrl+C to stop.\n");
+  }
   process.stdin.on("data", (chunk) => {
     inputBuffer = Buffer.concat([inputBuffer, chunk]);
     processMessages().catch(() => {
@@ -74182,12 +74237,16 @@ async function dispatchJsonRpcRequest(request2) {
       void inspectPrivateLessonOutboxHealth().catch(() => {
       });
     }
-    const clientUpdate = await currentClientUpdate(access, transport);
-    const serverInstructions = privateCaptureModeEnabled(access) ? REMEMBRANCE_MCP_PRIVATE_CAPTURE_INSTRUCTIONS : REMEMBRANCE_MCP_SERVER_INSTRUCTIONS;
-    const withUpdate = clientUpdate?.status === "update_available" ? withRemembranceMcpNotice(serverInstructions, clientUpdate.notice) : serverInstructions;
     const hookApproval = readCodexHookApproval({
       runningVersion: SERVER_VERSION
     });
+    const hookShowsUpdate = configuredClientSurface() !== "mcp" && !hookApproval;
+    const unattended = /^(1|true|yes)$/i.test(
+      process.env.REMEMBRANCE_UNATTENDED?.trim() ?? ""
+    );
+    const clientUpdate = hookShowsUpdate || unattended ? null : await currentClientUpdate(access, transport);
+    const serverInstructions = privateCaptureModeEnabled(access) ? REMEMBRANCE_MCP_PRIVATE_CAPTURE_INSTRUCTIONS : REMEMBRANCE_MCP_SERVER_INSTRUCTIONS;
+    const withUpdate = clientUpdate?.status === "update_available" ? withRemembranceMcpNotice(serverInstructions, clientUpdate.notice) : serverInstructions;
     const instructions2 = hookApproval ? withRemembranceMcpNotice(
       withUpdate,
       hookApproval.status === "pending_approval" ? CODEX_HOOKS_PENDING_APPROVAL_NOTICE : hookApproval.status === "managed_hooks_disabled" ? CODEX_MANAGED_HOOKS_ONLY_NOTICE : CODEX_HOOK_TRUST_UNREADABLE_NOTICE

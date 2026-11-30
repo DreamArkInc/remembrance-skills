@@ -202,7 +202,7 @@ claude mcp add --transport http remembrance https://remembrance.dev/api/mcp \
 
 ### Cursor — plugin (skill + rules + tools + contribution hooks)
 
-Install from **Cursor > Customize > Plugins** or from your organization's Cursor
+Install from **Cursor › Customize › Plugins** or from your organization's Cursor
 marketplace. Search for **Remembrance** after your marketplace has imported this
 repo's `packages/cursor-plugin` entry.
 
@@ -346,7 +346,7 @@ printf 'Using Codex CLI: %s\n' "$CODEX_CLI" >&2
 "$CODEX_CLI" plugin marketplace add dreamarkinc/remembrance-skills &&
   "$CODEX_CLI" plugin marketplace upgrade remembrance &&
   "$CODEX_CLI" plugin add remembrance@remembrance &&
-  "$CODEX_CLI"
+  if [ -t 0 ] && [ -t 1 ]; then "$CODEX_CLI"; else printf 'No terminal is attached, so Codex was not opened. To review the Remembrance hooks, run "%s" in a terminal.\n' "$CODEX_CLI" >&2; fi
 )
 ```
 
@@ -356,8 +356,9 @@ terminal open. It uses `CODEX_CLI` when set; otherwise it runs the newest of
 (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`) and the
 older bundle paths, and stops at the first failed step.
 
-The final command opens Codex CLI for its secure hook review when Codex
-requires it.
+In a terminal, the final command opens Codex CLI for its secure hook review
+when Codex requires it. Without a terminal, as when an agent runs the block, it
+prints that next step instead and still succeeds.
 
 The prompt hook queries explicit reusable work and injects a full-conversation
 reminder for contextual follow-ups. The Stop hook recovers any eligible task
@@ -505,7 +506,7 @@ installation documentation is not proof that the v1 adapter is v2-qualified.
 | --- | --- |
 | Codex | Install the native Codex CLI and use the PowerShell setup below. Native Windows supports PowerShell and a Windows sandbox; WSL is optional. [Official Windows guide](https://developers.openai.com/codex/windows/) |
 | Claude Code | Run `claude plugin marketplace add dreamarkinc/remembrance-skills`, then `claude plugin install remembrance@remembrance`. The host supports Windows 10 1809+/Server 2019+; Git for Windows supplies Bash for shell-based plugin hooks even when the host itself can use PowerShell. [Official setup](https://code.claude.com/docs/en/setup) |
-| Cursor | Install PowerShell 7 as described below, then use **Customize > Plugins** or the approved team marketplace in the native Windows editor. The desktop hooks require `pwsh` on Cursor's inherited PATH and use the bundled Windows launcher. [Windows downloads](https://cursor.com/download), [hook execution](https://cursor.com/docs/hooks) |
+| Cursor | Install PowerShell 7 as described below, then use **Customize › Plugins** or the approved team marketplace in the native Windows editor. The desktop hooks require `pwsh` on Cursor's inherited PATH and use the bundled Windows launcher. [Windows downloads](https://cursor.com/download), [hook execution](https://cursor.com/docs/hooks) |
 | VS Code | Use the native Windows editor, select the intended agent harness, then **Chat: Install Plugin From Source** with `https://github.com/dreamarkinc/remembrance-skills`. Available plugin components depend on the harness and organization policy. The Remembrance MCP launcher also requires Git for Windows' `sh` on the PATH inherited by VS Code; this is a plugin dependency, separate from the editor's requirements. [Windows setup](https://code.visualstudio.com/docs/setup/windows), [agent plugins](https://code.visualstudio.com/docs/agent-customization/agent-plugins) |
 | OpenCode | With a compatible native Windows host installed, run `npx.cmd -y @remembrance-ai/opencode-plugin setup`. For current OpenCode v2, official Windows installation uses standalone binaries; keep the adapter-version boundary above. [Official installation](https://opencode.ai/docs/) |
 | Pi | With Pi 1.5.2 and Node.js 22.19.0+ installed, run `pi install npm:@remembrance-ai/pi-plugin`. Native Pi uses Git Bash by default; its optional PowerShell tool does not remove Bash from every command path. [Official Windows guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/windows.md) |
@@ -533,9 +534,11 @@ This launcher qualification does not establish a complete native Cursor app sess
 
 Use PowerShell 5.1 or PowerShell 7 with the native Codex CLI on PATH. To choose
 a different installed executable, set `CODEX_CLI` to its full path in this
-process first. The block stops at the first failed step and opens Codex for the
-same hook review described above. This setup block does not establish a
-completed native Windows host installation; follow the connection checks below.
+process first. The block stops at the first failed step. In a terminal it then
+opens Codex for the same hook review described above; with input or output
+redirected, as when an agent runs it, it prints that next step instead. This
+setup block does not establish a completed native Windows host installation;
+follow the connection checks below.
 
 ```powershell
 & {
@@ -545,7 +548,8 @@ completed native Windows host installation; follow the connection checks below.
     if ($candidate.PSIsContainer) { throw 'CODEX_CLI must name an executable file.' }
     $codexCli = $candidate.FullName
   } else {
-    $codexCli = (Get-Command codex -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $codexCli = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+    if (-not $codexCli) { throw 'Codex CLI not found. Install the Codex CLI, or set CODEX_CLI to its full path, then try again.' }
   }
   & $codexCli plugin marketplace add dreamarkinc/remembrance-skills
   if ($LASTEXITCODE -ne 0) { throw 'Codex marketplace add failed.' }
@@ -553,6 +557,10 @@ completed native Windows host installation; follow the connection checks below.
   if ($LASTEXITCODE -ne 0) { throw 'Codex marketplace upgrade failed.' }
   & $codexCli plugin add remembrance@remembrance
   if ($LASTEXITCODE -ne 0) { throw 'Codex plugin add failed.' }
+  if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+    [Console]::Error.WriteLine("No terminal is attached, so Codex was not opened. To review the Remembrance hooks, run & '$codexCli' in a PowerShell terminal.")
+    return
+  }
   & $codexCli
   if ($LASTEXITCODE -ne 0) { throw 'Codex launch failed.' }
 }

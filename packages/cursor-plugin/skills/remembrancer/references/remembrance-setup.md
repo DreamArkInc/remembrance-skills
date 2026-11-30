@@ -143,14 +143,16 @@ printf 'Using Codex CLI: %s\n' "$CODEX_CLI" >&2
 "$CODEX_CLI" plugin marketplace add dreamarkinc/remembrance-skills &&
   "$CODEX_CLI" plugin marketplace upgrade remembrance &&
   "$CODEX_CLI" plugin add remembrance@remembrance &&
-  "$CODEX_CLI"
+  if [ -t 0 ] && [ -t 1 ]; then "$CODEX_CLI"; else printf 'No terminal is attached, so Codex was not opened. To review the Remembrance hooks, run "%s" in a terminal.\n' "$CODEX_CLI" >&2; fi
 )
 ~~~
 
 This command handles both first install and update. If zsh says
 "codex: command not found", it still finds the CLI bundled in the ChatGPT
-desktop app without requiring a shell alias. The final command opens Codex CLI
-so its secure hook review can be completed immediately when Codex requires it.
+desktop app without requiring a shell alias. In a terminal, the final command
+opens Codex CLI so its secure hook review can be completed immediately when
+Codex requires it. Without a terminal, as when an agent runs the block, it
+prints that next step instead and still succeeds.
 
 The block runs in a subshell, so a failure prints a message and leaves your
 terminal open. It uses `CODEX_CLI` when set; otherwise it runs the newest of
@@ -159,8 +161,9 @@ terminal open. It uses `CODEX_CLI` when set; otherwise it runs the newest of
 older bundle paths, and stops at the first failed step.
 
 Codex will not execute plugin hooks until their exact definitions are trusted.
-In the Codex window opened by the installer, if Codex shows a **Hooks need
-review** screen, choose **Review hooks** and trust only the Remembrance
+In the Codex window the setup opens, or that you open in a terminal after an
+agent ran the setup, if Codex shows a **Hooks need review** screen, choose
+**Review hooks** and trust only the Remembrance
 `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `SubagentStart`,
 and `SubagentStop` hooks. If no review screen appears, continue: Codex may be
 reusing an existing valid trust decision. Changed hook definitions
@@ -211,7 +214,7 @@ In centrally managed environments, apply this equivalent configuration in
 
 Cursor:
 
-Install the native plugin from Cursor > Customize > Plugins or from a team
+Install the native plugin from Cursor › Customize › Plugins or from a team
 marketplace that imports "packages/cursor-plugin" from the public mirror. The
 Cursor plugin installs this Remembrancer skill, an always-apply Cursor rule, a
 plugin-managed MCP server config, and hooks that ask for feedback only after
@@ -276,7 +279,7 @@ installation documentation is not proof that the v1 adapter is v2-qualified.
 | --- | --- |
 | Codex | Install the native Codex CLI and use the PowerShell setup below. Native Windows supports PowerShell and a Windows sandbox; WSL is optional. [Official Windows guide](https://developers.openai.com/codex/windows/) |
 | Claude Code | Run `claude plugin marketplace add dreamarkinc/remembrance-skills`, then `claude plugin install remembrance@remembrance`. The host supports Windows 10 1809+/Server 2019+; Git for Windows supplies Bash for shell-based plugin hooks even when the host itself can use PowerShell. [Official setup](https://code.claude.com/docs/en/setup) |
-| Cursor | Install PowerShell 7 as described below, then use **Customize > Plugins** or the approved team marketplace in the native Windows editor. The desktop hooks require `pwsh` on Cursor's inherited PATH and use the bundled Windows launcher. [Windows downloads](https://cursor.com/download), [hook execution](https://cursor.com/docs/hooks) |
+| Cursor | Install PowerShell 7 as described below, then use **Customize › Plugins** or the approved team marketplace in the native Windows editor. The desktop hooks require `pwsh` on Cursor's inherited PATH and use the bundled Windows launcher. [Windows downloads](https://cursor.com/download), [hook execution](https://cursor.com/docs/hooks) |
 | VS Code | Use the native Windows editor, select the intended agent harness, then **Chat: Install Plugin From Source** with `https://github.com/dreamarkinc/remembrance-skills`. Available plugin components depend on the harness and organization policy. The Remembrance MCP launcher also requires Git for Windows' `sh` on the PATH inherited by VS Code; this is a plugin dependency, separate from the editor's requirements. [Windows setup](https://code.visualstudio.com/docs/setup/windows), [agent plugins](https://code.visualstudio.com/docs/agent-customization/agent-plugins) |
 | OpenCode | With a compatible native Windows host installed, run `npx.cmd -y @remembrance-ai/opencode-plugin setup`. For current OpenCode v2, official Windows installation uses standalone binaries; keep the adapter-version boundary above. [Official installation](https://opencode.ai/docs/) |
 | Pi | With Pi 1.5.2 and Node.js 22.19.0+ installed, run `pi install npm:@remembrance-ai/pi-plugin`. Native Pi uses Git Bash by default; its optional PowerShell tool does not remove Bash from every command path. [Official Windows guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/windows.md) |
@@ -304,9 +307,11 @@ This launcher qualification does not establish a complete native Cursor app sess
 
 Use PowerShell 5.1 or PowerShell 7 with the native Codex CLI on PATH. To choose
 a different installed executable, set `CODEX_CLI` to its full path in this
-process first. The block stops at the first failed step and opens Codex for the
-same hook review described above. This setup block does not establish a
-completed native Windows host installation; follow the connection checks below.
+process first. The block stops at the first failed step. In a terminal it then
+opens Codex for the same hook review described above; with input or output
+redirected, as when an agent runs it, it prints that next step instead. This
+setup block does not establish a completed native Windows host installation;
+follow the connection checks below.
 
 ~~~powershell
 & {
@@ -316,7 +321,8 @@ completed native Windows host installation; follow the connection checks below.
     if ($candidate.PSIsContainer) { throw 'CODEX_CLI must name an executable file.' }
     $codexCli = $candidate.FullName
   } else {
-    $codexCli = (Get-Command codex -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $codexCli = Get-Command codex -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Source
+    if (-not $codexCli) { throw 'Codex CLI not found. Install the Codex CLI, or set CODEX_CLI to its full path, then try again.' }
   }
   & $codexCli plugin marketplace add dreamarkinc/remembrance-skills
   if ($LASTEXITCODE -ne 0) { throw 'Codex marketplace add failed.' }
@@ -324,6 +330,10 @@ completed native Windows host installation; follow the connection checks below.
   if ($LASTEXITCODE -ne 0) { throw 'Codex marketplace upgrade failed.' }
   & $codexCli plugin add remembrance@remembrance
   if ($LASTEXITCODE -ne 0) { throw 'Codex plugin add failed.' }
+  if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+    [Console]::Error.WriteLine("No terminal is attached, so Codex was not opened. To review the Remembrance hooks, run & '$codexCli' in a PowerShell terminal.")
+    return
+  }
   & $codexCli
   if ($LASTEXITCODE -ne 0) { throw 'Codex launch failed.' }
 }
@@ -359,6 +369,9 @@ with its approved HTTPS base URL.
 & {
     $ErrorActionPreference = 'Stop'
     $OutputEncoding = [Text.UTF8Encoding]::new($false)
+    if (-not ((Get-Command node -ErrorAction SilentlyContinue) -and (Get-Command npx.cmd -ErrorAction SilentlyContinue) -and [version]((& node -p process.versions.node) -replace '-.*') -ge [version]'18.17.0')) {
+        throw 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org'
+    }
     $remembranceSecureKey = $null
     $remembranceKeyBstr = [IntPtr]::Zero
     $remembranceConfigJson = $null
@@ -997,7 +1010,7 @@ paths, or raw logs. Set `REMEMBRANCE_HEALTH_REPORTING=0` to disable that
 best-effort report.
 
 If no Remembrance MCP tool is visible, run
-`npx @remembrance-ai/mcp-server@0.2.33 doctor`. This safely verifies registry,
+`npx @remembrance-ai/mcp-server@0.2.34 doctor`. This safely verifies registry,
 credential, and catalog-read access outside the host, but it deliberately
 reports host registration as unobservable. Update or reinstall the native
 plugin, fully restart the host, then rerun `run_connection_doctor` inside it.
@@ -2217,7 +2230,7 @@ Restart Pi and call `run_connection_doctor` to confirm organization scope.
 ### Approve other MCP clients
 
 Register exactly `https://remembrance.dev/api/mcp` or the exact local
-`npx @remembrance-ai/mcp-server@0.2.33` command. Use the recommended organization
+`npx @remembrance-ai/mcp-server@0.2.34` command. Use the recommended organization
 tool list above when the client supports tool filtering. Supply the
 organization key through the client's secret/header mechanism, then run
 `run_connection_doctor` and require organization scope before private writes.
@@ -2254,13 +2267,13 @@ https://remembrance.dev/api/mcp
 Local stdio MCP server:
 
 ~~~bash
-npx @remembrance-ai/mcp-server@0.2.33
+npx @remembrance-ai/mcp-server@0.2.34
 ~~~
 
 Independent setup check when the host does not expose Remembrance tools:
 
 ~~~bash
-npx @remembrance-ai/mcp-server@0.2.33 doctor
+npx @remembrance-ai/mcp-server@0.2.34 doctor
 ~~~
 
 This verifies registry, credential, and catalog-read access without submitting
@@ -2453,8 +2466,9 @@ session skills.
 
 - "Plugin installed, but no tools": restart the agent app/session; confirm the
   plugin is enabled and contains the runtime-specific manifest. For Codex,
-  launch the installer-provided command. If Codex shows a hook review, choose
-  **Review hooks** and trust only the listed Remembrance hooks; if it does not,
+  run the installer-provided command in a terminal. If Codex shows a hook
+  review, choose **Review hooks** and trust only the listed Remembrance hooks;
+  if it does not,
   continue because Codex may be reusing an existing valid trust decision.
   Fully restart Codex, submit one prompt, use one Remembrance tool, complete one
   turn, and run `run_connection_doctor`. If the lifecycle remains incomplete,

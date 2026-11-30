@@ -95,17 +95,28 @@ const DEFAULT_LIMIT = 3;
 const DEFAULT_TIMEOUT_MS = 2000;
 // The search waits longer than the hook's other registry requests: the
 // server's relevance judge may take up to 2 s when Jev leaves candidates
-// undecided (owner decision 40 = B), with ranking and network on top.
+// undecided (owner decision 40 = B), with ranking and network on top. One
+// fast retry shares the same deadline.
 const DEFAULT_SEARCH_TIMEOUT_MS = 3000;
+// The search is sent once more after a failed connection or one of these
+// statuses, while at least SEARCH_RETRY_MIN_REMAINING_MS of its deadline
+// remains.
+const SEARCH_RETRY_STATUSES = new Set([502, 503, 504]);
+const SEARCH_RETRY_MIN_REMAINING_MS = 1000;
 const DEFAULT_DIRECTIVE_EVENT_TIMEOUT_MS = 750;
 const PRIVATE_LEARNING_CAPTURE_CAPABILITY = "private-learning-capture-v1";
-// Tells the server this search waits for the judge's longer hook deadline.
+// Tells the server this search waits for the judge's longer hook deadline:
+// sent when the search has at least RELEVANCE_JUDGE_WAIT_MIN_MS to wait.
 const RELEVANCE_JUDGE_WAIT_CAPABILITY = "relevance-judge-wait-v1";
+const RELEVANCE_JUDGE_WAIT_MIN_MS = 3000;
 const CLIENT_CAPABILITIES_HEADER = "x-remembrance-client-capabilities";
 const DIRECTIVE_MARKER_TTL_MS = 30 * 60 * 1000;
 const MAX_SUMMARY_CHARS = 1200;
 const MAX_CONTEXT_CHARS = 4000;
 const MAX_CONTEXT_FIELD_CHARS = 280;
+// The first shown result keeps its whole summary up to this length (owner
+// decision 1, 2026-11-15); every later one keeps MAX_CONTEXT_FIELD_CHARS.
+const FIRST_RESULT_SUMMARY_CHARS = 420;
 const MAX_DIRECTIVE_CHARS = 900;
 const VALUE_EPISODE_MARKER_LIMIT = 20;
 const VALUE_EPISODE_MARKER_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -243,6 +254,7 @@ const MAX_PRIVATE_LESSON_ENVELOPE_BYTES = 64 * 1024;
 const PLUGIN_ALERT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const PLUGIN_ALERT_LIMIT = 32;
 const CLIENT_UPDATE_CACHE_TTL_MS = 5 * 60 * 1000;
+const CLIENT_UPDATE_NOTICE_REPEAT_MS = 7 * 24 * 60 * 60 * 1000;
 const CLIENT_UPDATE_TIMEOUT_MS = 1200;
 const PRINCIPAL_SESSION_TIMEOUT_MS = 1200;
 // How long a warm-up the registry refused spares reads and searches made
@@ -679,7 +691,7 @@ export function isHostNotificationPrompt(prompt) {
 // is the host's own text anchored at the start of what remains after leading
 // host envelopes are stripped, never a length or a user-written phrase. A text
 // that holds the user's words after the host block is not matched, and a text
-// cut inside the block (a stored 1,200-character summary) is: a replay may
+// cut inside the block (a stored search summary) is: a replay may
 // over-count stops but never misses one. A match stops only the skill search;
 // the hook still delivers everything else it would have delivered.
 const HOST_GENERATION_PROMPT =
@@ -1057,6 +1069,64 @@ export function clientUserAgent(base = DEFAULT_USER_AGENT) {
   return version ? `${normalized}/${version}` : normalized;
 }
 
+// The search text (label-fix change 2, owner-approved): the prompt's first
+// sentences, at least SEARCH_TEXT_MIN_CHARS when it has them and at most
+// SEARCH_TEXT_MAX_CHARS, so the detail of a long prompt does not dilute the
+// word match. The topic and conditions are guessed from it alone.
+const SEARCH_TEXT_MIN_CHARS = 160;
+const SEARCH_TEXT_MAX_CHARS = 300;
+// Lines shaped like pasted output: a time stamp or a bracket first, or a
+// stack frame (indented, then "at" or a file:line location).
+const OUTPUT_LINE = /^\s*(?:[[{]|\(?\d{4}-\d{2}-\d{2}|\(?\d{1,2}:\d{2}:\d{2})/u;
+const STACK_FRAME = /^\s+(?:at\s|\S.*(?:\.[a-z]\w*:\d+|", line \d+))/iu;
+// Prose: three words in a row.
+const PROSE = /(?<!\p{L})\p{L}+ \p{L}+ \p{L}+/u;
+
+// The request after a pasted block that opens the prompt: a fenced block or
+// at least two lines of output (time-stamped, bracketed, a stack frame or the
+// error line before one, or a line without prose). Markup ends the block: it
+// is host text, which the hygiene rules decide. With no prose after the
+// block the prompt is returned whole.
+function afterPastedBlock(text) {
+  const lines = text.split("\n");
+  let fence = null;
+  let skipped = 0;
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (fence) {
+      if (trimmed.startsWith(fence)) fence = null;
+    } else if (/^(?:```|~~~)/u.test(trimmed)) {
+      fence = trimmed.slice(0, 3);
+    } else if (
+      trimmed.startsWith("<") ||
+      (PROSE.test(line) &&
+        !OUTPUT_LINE.test(line) &&
+        !STACK_FRAME.test(line) &&
+        !STACK_FRAME.test(lines[index + 1] ?? ""))
+    ) {
+      return skipped >= 2 ? lines.slice(index).join("\n") : text;
+    }
+    if (trimmed) skipped += 1;
+  }
+  return text;
+}
+
+// `head` is the 0.2.33 search text, the prompt's first 1,200 characters. A
+// prompt that opens with a pasted block keeps it: the block's first sentences
+// would hold no word of the request after it.
+function searchSummary(redacted, head) {
+  if (afterPastedBlock(redacted) !== redacted) return head;
+  let summary = "";
+  for (const [sentence] of redacted.matchAll(/[^.!?]+(?:[.!?]+|$)\s*/g)) {
+    summary += sentence;
+    if (summary.trim().length >= SEARCH_TEXT_MIN_CHARS) break;
+  }
+  const text = (summary || redacted).trim();
+  return text.length <= SEARCH_TEXT_MAX_CHARS
+    ? text
+    : `${text.slice(0, SEARCH_TEXT_MAX_CHARS - 3).trim()}...`;
+}
+
 // `options.projectKeyFallback: false` is projectKeyForHook's `fallback`.
 export function buildQueryPayload(
   prompt,
@@ -1067,10 +1137,12 @@ export function buildQueryPayload(
   options = {},
 ) {
   const redacted = redactPrompt(prompt).trim();
-  const summary =
+  // The economics guesses keep reading the prompt's first 1,200 characters.
+  const head =
     redacted.length <= MAX_SUMMARY_CHARS
       ? redacted
       : `${redacted.slice(0, MAX_SUMMARY_CHARS - 3).trim()}...`;
+  const summary = searchSummary(redacted, head);
   const credential = resolveApiCredential(env);
   const organizationCredentialAvailable =
     Boolean(credential.apiKey) &&
@@ -1106,7 +1178,7 @@ export function buildQueryPayload(
       constraints: inferConstraints(summary),
     },
     ...(resolvedClientContext ? { client_context: resolvedClientContext } : {}),
-    economics_context: buildEconomicsContext(summary, env, identity),
+    economics_context: buildEconomicsContext(head, env, identity),
     limit: limitFromEnv(env),
   };
 }
@@ -1322,7 +1394,9 @@ export async function requestHookRegistry(fetchImpl, url, init = {}) {
 }
 
 // Query Remembrance. Returns { body } on success, null on any failure (HTTP
-// error, timeout, malformed JSON, thrown error). Never throws.
+// error, timeout, malformed JSON, thrown error), and tells options.onFailure
+// why: { status } with an HTTP status (and its retryAfter header), "timeout",
+// "unreachable" or "malformed". Never throws.
 // The credential and principal-session headers a hook's registry request
 // carries, the same for the query and for a stopped search's preference read.
 function hookRegistryHeaders(access, runtime, env, userAgent) {
@@ -1345,7 +1419,13 @@ export async function queryRemembrance(payload, options = {}) {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), autoQueryTimeoutMs(env));
+  const timeoutMs = autoQueryTimeoutMs(env);
+  const deadline = Date.now() + timeoutMs;
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const failed = (failure) => {
+    options.onFailure?.(failure);
+    return null;
+  };
   try {
     const access = resolveApiAccessSnapshot(env);
     const credential = access.credential;
@@ -1359,24 +1439,55 @@ export async function queryRemembrance(payload, options = {}) {
       env,
       options.userAgent,
     );
-    const headers = {
-      ...registryHeaders,
-      [CLIENT_CAPABILITIES_HEADER]:
-        autoQueryTimeoutMs(env) >= DEFAULT_SEARCH_TIMEOUT_MS
-          ? `${PRIVATE_LEARNING_CAPTURE_CAPABILITY}, ${RELEVANCE_JUDGE_WAIT_CAPABILITY}`
-          : PRIVATE_LEARNING_CAPTURE_CAPABILITY,
-    };
-    const response = await requestHookRegistry(
-      fetchImpl,
-      `${access.apiConfiguration.apiUrl}/api/v1/agent/query`,
-      {
+    // `waitMs`: what this attempt has left of the search's one deadline.
+    const send = (waitMs) =>
+      requestHookRegistry(fetchImpl, `${access.apiConfiguration.apiUrl}/api/v1/agent/query`, {
         method: "POST",
-        headers,
+        headers: {
+          ...registryHeaders,
+          [CLIENT_CAPABILITIES_HEADER]:
+            waitMs >= RELEVANCE_JUDGE_WAIT_MIN_MS
+              ? `${PRIVATE_LEARNING_CAPTURE_CAPABILITY}, ${RELEVANCE_JUDGE_WAIT_CAPABILITY}`
+              : PRIVATE_LEARNING_CAPTURE_CAPABILITY,
+        },
         body: JSON.stringify(payload),
         signal: controller.signal,
-      },
-    );
+      });
+    const retryable = () =>
+      deadline - Date.now() >= SEARCH_RETRY_MIN_REMAINING_MS;
     const runtime = normalizeRuntime(payload?.client_context?.runtime);
+    const warm = () =>
+      void warmPrincipalSession(
+        {
+          runtime,
+          hostSurface: runtimeHostSurface(runtime, env),
+          fetchImpl,
+          apiAccess: access,
+        },
+        env,
+      ).catch(() => null);
+    let failedConnection = false;
+    let response = await send(timeoutMs).catch((error) => {
+      if (
+        ["AbortError", "HookRegistryRedirectError"].includes(errorName(error)) ||
+        !retryable()
+      ) {
+        throw error;
+      }
+      failedConnection = true;
+    });
+    if (
+      failedConnection ||
+      (SEARCH_RETRY_STATUSES.has(response?.status) && retryable())
+    ) {
+      debugLog(
+        env,
+        "search_retry",
+        { status: response?.status ?? "unreachable" },
+        options,
+      );
+      response = await send(deadline - Date.now());
+    }
     const sessionStatus = response.headers?.get?.(
       "x-remembrance-principal-session-status",
     );
@@ -1384,30 +1495,15 @@ export async function queryRemembrance(payload, options = {}) {
       sessionStatus === "refresh_required" || !principalSession?.token;
     if (sessionStatus === "refresh_required") {
       clearHookPrincipalSession(runtime, env, access);
-      void warmPrincipalSession(
-        {
-          runtime,
-          hostSurface: runtimeHostSurface(runtime, env),
-          fetchImpl,
-          apiAccess: access,
-        },
-        env,
-      ).catch(() => null);
+      warm();
     } else if (
       !principalSession?.token &&
       !principalSessionRecentlyRefused(runtime, env, access)
     ) {
       // SessionStart is not guaranteed on every host. Retry registration and
-      // exchange opportunistically without delaying or failing this query.
-      void warmPrincipalSession(
-        {
-          runtime,
-          hostSurface: runtimeHostSurface(runtime, env),
-          fetchImpl,
-          apiAccess: access,
-        },
-        env,
-      ).catch(() => null);
+      // exchange opportunistically, after an answer that was not redirected,
+      // without delaying or failing this query.
+      warm();
     }
     if (!response.ok) {
       debugLog(
@@ -1416,14 +1512,17 @@ export async function queryRemembrance(payload, options = {}) {
         { status: response.status, api_url: access.apiConfiguration.apiUrl },
         options,
       );
-      return null;
+      return failed({
+        status: response.status,
+        retryAfter: response.headers?.get?.("retry-after") ?? null,
+      });
     }
     let body;
     try {
       body = await response.json();
     } catch (error) {
       debugLog(env, "malformed_response", { error: errorName(error) }, options);
-      return null;
+      return failed({ status: "malformed" });
     }
     // Sent without a usable session, the search read organization settings
     // only. While the warm-up it started can still bring a session,
@@ -1433,13 +1532,14 @@ export async function queryRemembrance(payload, options = {}) {
       coldStart: warming && principalSessionMayArrive(runtime, env, access),
     };
   } catch (error) {
+    const timedOut = errorName(error) === "AbortError";
     debugLog(
       env,
-      errorName(error) === "AbortError" ? "timeout" : "request_error",
+      timedOut ? "timeout" : "request_error",
       { error: errorName(error) },
       options,
     );
-    return null;
+    return failed({ status: timedOut ? "timeout" : "unreachable" });
   } finally {
     clearTimeout(timeout);
   }
@@ -1734,7 +1834,8 @@ export function formatContext(
   ];
   const queryId = body?.query_feedback?.query_id ?? body?.query_id;
   const highMatch = highMatchFromResponse(body);
-  if (queryId) {
+  // An empty result has nothing to rate, so it asks for no rating (V2-9).
+  if (queryId && (skills.length > 0 || resources.length > 0)) {
     lines.push(
       `Query receipt: ${safeText(queryId, 80)}. Use this query_id with the result IDs below when calling submit_query_feedback.`,
     );
@@ -1797,14 +1898,20 @@ export function formatContext(
     );
     candidateSections.push({
       header: "Skills:",
-      lines: skills.map((skill) => {
-        const description = safeText(skill.description, MAX_CONTEXT_FIELD_CHARS);
+      lines: skills.map((skill, index) => {
+        const description = safeText(skill.description, summaryChars(index));
         const skillNotes = notes.get(String(skill.slug ?? ""));
         const offer = skillNotes?.includes(SKILL_PREFERENCES_NOT_SHOWN)
           ? ""
           : summaryUseOfferHint(body, queryId, skill, description);
+        const key = [
+          candidateKeyLabel(skill),
+          pinnedSkills.has(skill) ? `version_id ${skill.version_id}` : "",
+        ]
+          .filter(Boolean)
+          .join(", ");
         return [
-          `- [${matchTierLabel(skill.match_tier)}] ${safeText(skill.slug, 80)} (${candidateEvidenceLabel(skill)}${skill.result_id ? `, result ${safeText(skill.result_id, 80)}` : ""}${pinnedSkills.has(skill) ? `, version_id ${skill.version_id}` : ""}): ${description}${candidateDecisionLabel(skill)}${skillNotes ? "" : offer}`,
+          `- [${matchTierLabel(skill.match_tier)}] ${safeText(skill.slug, 80)}${key ? ` (${key})` : ""}: ${description}${candidateDecisionLabel(skill)} (${candidateEvidenceLabel(skill)})${skillNotes ? "" : offer}`,
           skillNotes ? `${skillNotes}${offer}` : null,
         ]
           .filter(Boolean)
@@ -1816,8 +1923,8 @@ export function formatContext(
     candidateSections.push({
       header: "Resources:",
       lines: resources.map(
-        (resource) =>
-          `- [${matchTierLabel(resource.match_tier)}] ${safeText(resource.slug, 80)} [${safeText(resource.kind, 40)}, ${candidateEvidenceLabel(resource)}${resource.result_id ? `, result ${safeText(resource.result_id, 80)}` : ""}]: ${safeText(resource.description, MAX_CONTEXT_FIELD_CHARS)}${candidateDecisionLabel(resource)}`,
+        (resource, index) =>
+          `- [${matchTierLabel(resource.match_tier)}] ${safeText(resource.slug, 80)} [${[safeText(resource.kind, 40), candidateKeyLabel(resource)].filter(Boolean).join(", ")}]: ${safeText(resource.description, summaryChars(skills.length + index))}${candidateDecisionLabel(resource)} (${candidateEvidenceLabel(resource)})`,
       ),
     });
   }
@@ -1993,12 +2100,28 @@ function candidateEvidenceLabel(candidate) {
   return `${tokens}, ${verified} verified ${verified === 1 ? "use" : "uses"}, risk ${safeText(candidate?.risk_level ?? "unknown", 24)}${savings ? `, ${savings}` : ""}`;
 }
 
+// The summary cap of the result shown at `index` (skills first).
+function summaryChars(index) {
+  return index === 0 ? FIRST_RESULT_SUMMARY_CHARS : MAX_CONTEXT_FIELD_CHARS;
+}
+
+// The judge's verdict and the result id. A result line puts them and the
+// summary before its metadata, so a cut line loses the metadata first (owner
+// decision 1, 2026-11-15).
+function candidateKeyLabel(candidate) {
+  const judged = relevanceJudgeFit(candidate);
+  return [
+    judged ? `relevance judge: ${judged} fit` : "",
+    candidate.result_id ? `result ${safeText(candidate.result_id, 80)}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
 function candidateDecisionLabel(candidate) {
   const why = sanitizeWhyMatched(candidate?.why_matched);
   const applicability = sanitizeApplicability(candidate?.applicability);
   const evidence = [];
-  const judged = relevanceJudgeFit(candidate);
-  if (judged) evidence.push(`relevance judge: ${judged} fit`);
   if (why?.matched_terms.length) {
     evidence.push(`terms ${why.matched_terms.join(", ")}`);
   }
@@ -2440,7 +2563,21 @@ function organizationPolicyFallbackLine(env) {
       : "No organization API key is configured; bundled public references remain an optional offline fallback.";
 }
 
-export function unavailableQueryContext(env = process.env) {
+// `failure` is what queryRemembrance reported: a rejected key (401 or 403)
+// or a rate limit (429) gets one line saying what to do instead of the
+// outage text.
+export function unavailableQueryContext(env = process.env, failure = null) {
+  const status = failure?.status;
+  if (status === 401 || status === 403 || status === 429) {
+    const seconds = Math.ceil(retryAfterMs(failure.retryAfter) / 1000);
+    return [
+      "Remembrance query-unavailable context:",
+      status === 429
+        ? `Remembrance rate-limited this search: continue, and call query_skills ${seconds > 0 ? `after ${seconds} seconds` : "later"} if needed.`
+        : "Remembrance rejected this installation's key: run run_connection_doctor once, and do not retry query_skills in this session.",
+      organizationPolicyFallbackLine(env),
+    ].join("\n");
+  }
   return [
     "Remembrance query-unavailable context:",
     "This task qualified for Remembrance, but the automatic query did not complete. Continue without blocking, and call query_skills directly when the MCP tool is visible.",
@@ -2687,7 +2824,8 @@ async function buildPromptHookResult(prompt, options = {}) {
     ),
   );
   // A search response or the hygiene read is the snapshot source when the
-  // prompt makes one; it never uses or writes the cached copy.
+  // prompt makes one; neither writes the cached copy, and only a failed
+  // search reads it.
   const snapshotFrom = (read) =>
     !organization
       ? null
@@ -2833,23 +2971,37 @@ async function buildPromptHookResult(prompt, options = {}) {
     options.projectPath,
     projectOptions,
   );
+  let failure = null;
   const response = await queryRemembrance(payload, {
     env,
     fetchImpl: options.fetchImpl ?? fetch,
     stderr: options.stderr,
     userAgent: options.userAgent,
+    onFailure: (reported) => {
+      failure = reported;
+    },
   });
   if (!response) {
+    const unavailable = unavailableQueryContext(env, failure);
     return withContext(
       includeSharedConfigCredentialNotice
-        ? withSharedConfigCredentialNotice(unavailableQueryContext(env), env)
-        : unavailableQueryContext(env),
+        ? withSharedConfigCredentialNotice(unavailable, env)
+        : unavailable,
       {
         consumed: false,
         eligible: true,
         reason: "query_unavailable",
       },
-      snapshotFrom(null),
+      organization
+        ? failedSearchPreferenceSnapshot({
+            failure,
+            runtime,
+            env,
+            projectPath: options.projectPath,
+            projectKeyFallback: options.projectKeyFallback !== false,
+            reasons: projectReasons,
+          })
+        : null,
     );
   }
   // A search sent without a session read organization settings only; while
@@ -2895,16 +3047,18 @@ async function buildPromptHookResult(prompt, options = {}) {
       env,
       querySummary: payload.task.summary,
     }) ?? emptyQueryContext(decision.reason, env);
+  const matched = queryResponseHasMatches(response);
   return withContext(
     includeSharedConfigCredentialNotice
       ? withSharedConfigCredentialNotice(context, env)
       : context,
     {
       consumed: true,
-      matched: queryResponseHasMatches(response),
+      matched,
       eligible: true,
       highMatch: highMatchFromResponse(response),
-      queryFeedback: queryFeedbackTrackingFromResponse(response),
+      // An empty result owes no rating (V2-9).
+      queryFeedback: matched ? queryFeedbackTrackingFromResponse(response) : null,
       valueEpisode: valueEpisodeFromResponse(response),
       reason: decision.reason,
     },
@@ -12082,16 +12236,23 @@ function readFailedPreferenceSnapshot(projectReasons) {
 }
 
 // The context addition the hook policy fits: the whole snapshot, the length
-// of its zero-entry form, and the first page within a character budget.
+// of its zero-entry form and of the first page that shows every required
+// entry, and the first page within a character budget.
 export function preferenceSnapshotAddition(input, id = "preference_snapshot") {
   const render = (maxChars) =>
     renderPreferenceSnapshot({ ...input, fit: { kind: "exact", maxChars } })
       .text;
+  const pages = snapshotPages(input);
+  const required =
+    (input.offset ?? 0) +
+    input.entries.findLastIndex((entry) => entry.required) +
+    1;
   return {
     id,
     kind: "preference_snapshot",
     text: render(Number.POSITIVE_INFINITY),
     minimum: minimumPreferenceSnapshotChars(input),
+    requiredMinimum: pages.page(Math.max(pages.start, required)).text.length,
     renderPage: render,
   };
 }
@@ -12182,11 +12343,32 @@ async function projectPreferenceSnapshotWithinCredentialRead({
     }
     return model;
   }
-  if (read.status === 401 || read.status === 403) {
+  return failedReadPreferenceSnapshot(
+    read.status,
+    cachePath,
+    access,
+    runtime,
+    env,
+    reasons,
+  );
+}
+
+// After a failed live read or search: a timeout, a refused or failed
+// connection, 429 or 5xx falls back to the cached copy; 401 and 403 delete
+// it; anything else, or no copy, renders read_failed.
+function failedReadPreferenceSnapshot(
+  status,
+  cachePath,
+  access,
+  runtime,
+  env,
+  reasons,
+) {
+  if (status === 401 || status === 403) {
     removeCachedPreferenceSnapshot(cachePath);
   } else if (
-    ["timeout", "unreachable", 429].includes(read.status) ||
-    read.status >= 500
+    ["timeout", "unreachable", 429].includes(status) ||
+    status >= 500
   ) {
     const cached = readCachedPreferenceSnapshot(
       cachePath,
@@ -12202,6 +12384,33 @@ async function projectPreferenceSnapshotWithinCredentialRead({
     }
   }
   return readFailedPreferenceSnapshot(reasons);
+}
+
+// The snapshot of an organization's prompt whose search failed, given
+// queryRemembrance's reported failure: this credential, identity and
+// project's cached copy on a failed read's terms.
+export function failedSearchPreferenceSnapshot({
+  failure,
+  runtime,
+  env = process.env,
+  projectPath = null,
+  projectKeyFallback = true,
+  reasons,
+}) {
+  return withWindowsHookCredentialReads(env, () => {
+    const access = resolveApiAccessSnapshot(env);
+    const projectKey = projectKeyForHook(env, projectPath, {
+      fallback: projectKeyFallback,
+    });
+    return failedReadPreferenceSnapshot(
+      failure?.status,
+      preferenceSnapshotCachePath(access, runtime, env, projectKey),
+      access,
+      runtime,
+      env,
+      reasons,
+    );
+  });
 }
 
 function preferenceSnapshotDir(env = process.env) {
@@ -12389,6 +12598,7 @@ export async function checkForClientUpdate(
   if (
     !normalizedSurface ||
     disabled(env.REMEMBRANCE_CLIENT_UPDATE_CHECK) ||
+    unattendedRun(env) ||
     !parseStableClientVersion(currentVersion)
   ) {
     return null;
@@ -12424,6 +12634,15 @@ export async function checkForClientUpdate(
   }
   const guidance = CLIENT_UPDATE_GUIDANCE[normalizedSurface];
   if (!guidance) return null;
+  const shownPath = join(
+    clientUpdateDir(env),
+    `${normalizedSurface}.notice.json`,
+  );
+  if (!clientUpdateNoticeDue(shownPath, release.version, now)) return null;
+  writePrivateUsageMarker(
+    shownPath,
+    JSON.stringify({ version: release.version, shown_at: now }),
+  );
   const command = guidance.command
     ? `\nTrusted update command bundled with this installed client:\n${guidance.command}`
     : "";
@@ -12441,6 +12660,24 @@ export async function checkForClientUpdate(
       .filter(Boolean)
       .join("\n"),
   };
+}
+
+// A surface's update notice shows once per published version on this
+// machine, and again a week after it was shown while the client is still
+// outdated.
+function clientUpdateNoticeDue(path, version, now) {
+  try {
+    const shown = JSON.parse(
+      readSecureHookFile(path, MAX_LOCAL_CLIENT_UPDATE_BYTES),
+    );
+    const age = now - shown?.shown_at;
+    return (
+      shown?.version !== version ||
+      !(age >= 0 && age < CLIENT_UPDATE_NOTICE_REPEAT_MS)
+    );
+  } catch {
+    return true;
+  }
 }
 
 function readCachedClientRelease(path, now) {
@@ -12620,8 +12857,12 @@ function compareStableClientVersions(left, right) {
 // directory, bound to the registry URL and credential by a digest, so a
 // compaction repeats the directive with no network call and a resume falls
 // back to it when the registry is unreachable. Every repeat carries the same
-// idempotency key, so the server replays the first invocation.
+// idempotency key, so the server replays the first invocation. The last list
+// fetched on this machine is kept too, so a start whose request fails or is
+// slow loads that list for the same credential instead of none.
 const SESSION_SKILLS_CONTRACT_VERSION = "session-skills-v1";
+const SESSION_SKILLS_UNCONFIRMED =
+  "Remembrance could not confirm this organization's session skills at start, so none were loaded. Say so in one line and continue; a new session retries.";
 const SESSION_SKILLS_TIMEOUT_MS = 1200;
 const SESSION_SKILLS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // Five entries of at most 200-character slugs and 128-character version ids
@@ -12770,8 +13011,10 @@ export function formatSessionSkillsDirective(nativeSessionId, skills) {
 // Session-start adapters pass the host's own start source and native session
 // id. compact reads the cache only; resume fetches and falls back to the
 // cache; startup, clear, and a host without a source fetch and refresh the
-// cache. With cache false, nothing is read or written and compact returns
-// null. Returns the directive text or null, and never throws.
+// cache. Any source without a list then uses the machine's last list for the
+// same credential; a fetch that leaves none says the list is unconfirmed.
+// With cache false, nothing is read or written and compact returns null.
+// Returns the directive text or null, and never throws.
 export async function sessionSkillsDirective(
   {
     source = null,
@@ -12787,6 +13030,7 @@ export async function sessionSkillsDirective(
   const access = sessionId ? sessionSkillsAccess(env) : null;
   if (!access) return null;
   const path = cache ? sessionSkillsCachePath(sessionId, env) : null;
+  const lastPath = cache ? join(usageDir(env), "session-skills.json") : null;
   const digest = sessionSkillsAccessDigest(access);
   const start = String(source ?? "")
     .trim()
@@ -12798,19 +13042,22 @@ export async function sessionSkillsDirective(
       env,
     );
     if (skills && path) {
-      writePrivateUsageMarker(
-        path,
-        JSON.stringify({
-          fetched_at: new Date(now).toISOString(),
-          digest,
-          session_skills: skills,
-        }),
-      );
+      const record = JSON.stringify({
+        fetched_at: new Date(now).toISOString(),
+        digest,
+        session_skills: skills,
+      });
+      writePrivateUsageMarker(path, record);
+      writePrivateUsageMarker(lastPath, record);
     }
   }
   if (!skills && path && (start === "compact" || start === "resume")) {
     skills = readSessionSkillsCache(path, digest, now);
   }
+  if (!skills && lastPath) {
+    skills = readSessionSkillsCache(lastPath, digest, now);
+  }
+  if (!skills && start !== "compact") return SESSION_SKILLS_UNCONFIRMED;
   return skills ? formatSessionSkillsDirective(sessionId, skills) : null;
 }
 
@@ -13973,10 +14220,19 @@ export function unsavedProjectPreferenceNotice(prompt, options = {}) {
     : null;
 }
 
-export async function recordExplicitPreferenceObservations(
-  prompt,
-  options = {},
-) {
+// The user's preference writes still in flight; a hook process ends only
+// after them.
+const pendingPreferenceWrites = new Set();
+
+export function recordExplicitPreferenceObservations(prompt, options = {}) {
+  const write = writeExplicitPreferenceObservations(prompt, options);
+  const settled = () => pendingPreferenceWrites.delete(write);
+  pendingPreferenceWrites.add(write);
+  write.then(settled, settled);
+  return write;
+}
+
+async function writeExplicitPreferenceObservations(prompt, options = {}) {
   const settings = explicitPreferenceWriteSettings(prompt);
   if (settings.length === 0) return 0;
   const durable = promptRequestsDurablePreference(prompt);
@@ -14780,6 +15036,25 @@ function directiveEventTimeoutMs(env) {
   return Number.isFinite(parsed) && parsed >= 100 && parsed <= 2_000
     ? parsed
     : DEFAULT_DIRECTIVE_EVENT_TIMEOUT_MS;
+}
+
+// What a hook process still gives a session warm-up once its output is out.
+// The warm-up is opportunistic: the next prompt or session start warms again.
+const HOOK_EXIT_WARMUP_GRACE_MS = 150;
+
+// Writes a command hook's output and ends its process (NF-2), instead of
+// idling up to PRINCIPAL_SESSION_TIMEOUT_MS on a warm-up's open request. The
+// user's preference writes, bounded by their own timeouts, finish first; a
+// warm-up gets HOOK_EXIT_WARMUP_GRACE_MS. Only a hook's own process calls
+// this, never a plugin running inside its host.
+export async function writeHookOutputAndExit(text) {
+  if (text) await new Promise((resolve) => process.stdout.write(text, resolve));
+  await Promise.allSettled(pendingPreferenceWrites);
+  await Promise.race([
+    Promise.allSettled(principalSessionWarmups.values()),
+    new Promise((resolve) => setTimeout(resolve, HOOK_EXIT_WARMUP_GRACE_MS)),
+  ]);
+  process.exit();
 }
 
 // A hook script runs its main() only when Node started it, not when a test or

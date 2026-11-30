@@ -43,14 +43,16 @@ printf 'Using Codex CLI: %s\n' "$CODEX_CLI" >&2
 "$CODEX_CLI" plugin marketplace add dreamarkinc/remembrance-skills &&
   "$CODEX_CLI" plugin marketplace upgrade remembrance &&
   "$CODEX_CLI" plugin add remembrance@remembrance &&
-  "$CODEX_CLI"
+  if [ -t 0 ] && [ -t 1 ]; then "$CODEX_CLI"; else printf 'No terminal is attached, so Codex was not opened. To review the Remembrance hooks, run "%s" in a terminal.\n' "$CODEX_CLI" >&2; fi
 )
 ```
 
 This one setup works for both first install and update. If your shell prints
 `codex: command not found`, the setup still finds the CLI bundled in the
-ChatGPT desktop app. The final command opens Codex CLI so its secure hook
-review can be completed when Codex requires it.
+ChatGPT desktop app. In a terminal, the final command opens Codex CLI so its
+secure hook review can be completed when Codex requires it. Without a terminal,
+as when an agent runs the block, it prints that next step instead and still
+succeeds.
 
 The block runs in a subshell, so a failure prints a message and leaves your
 terminal open. It uses `CODEX_CLI` when set; otherwise it runs the newest of
@@ -59,8 +61,9 @@ terminal open. It uses `CODEX_CLI` when set; otherwise it runs the newest of
 older bundle paths, and stops at the first failed step.
 
 Codex will not execute plugin hooks until their exact definitions are trusted.
-In the Codex window opened by the installer, if Codex shows a **Hooks need
-review** screen, choose **Review hooks** and trust only the Remembrance
+In the Codex window the setup opens, or that you open in a terminal after an
+agent ran the setup, if Codex shows a **Hooks need review** screen, choose
+**Review hooks** and trust only the Remembrance
 `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`, `SubagentStart`, and
 `SubagentStop` hooks (press `t` on each). If no review screen appears, continue:
 Codex may be reusing an existing valid trust decision. Changed hook definitions
@@ -176,7 +179,10 @@ also reads the organization's session skills (at most five slugs and version
 ids, never skill text) and asks Codex to load each one with `invoke_skill`
 before its first reply. After a compaction the hook repeats that request from a
 private per-session cache without a network call, and a resume uses the cache
-when the registry is unreachable. Each request carries the same idempotency
+when the registry is unreachable. A start whose request fails or takes longer
+than 1.2 seconds uses the last list fetched on this machine with the same key
+(at most seven days old); without one, Codex is told the session skills could
+not be confirmed. Each request carries the same idempotency
 key, derived from the Codex `session_id`, so a repeat returns the first
 invocation. A pinned version that is no longer available is reported and
 skipped, never replaced. Anonymous sessions skip this step; set
@@ -857,10 +863,11 @@ If MCP tools are unavailable, use the REST contract from
 - `REMEMBRANCE_AUTO_QUERY_TIMEOUT_MS`: hook request timeout. The search waits
   `3000` by default, so the server's relevance judge can take its longer
   2,000 ms hook deadline when the relevance model leaves candidates undecided;
-  the hook's other requests wait `2000`. A value applies to every hook
-  request, and one under `3000` tells the server not to wait that long. A
-  stopped search whose preference read and search both hang delays the prompt
-  about 5 s.
+  the hook's other requests wait `2000`. A search whose connection fails, or
+  that is answered 502, 503 or 504, is sent once more while 1,000 ms of its
+  time remain. A value applies to every hook request, and one under `3000`
+  tells the server not to wait that long. A stopped search whose preference
+  read and search both hang delays the prompt about 5 s.
 - `REMEMBRANCE_AUTO_QUERY_HYGIENE=0`: also searches host-generated text a
   trigger word matches (a Codex commit or pull-request generation prompt, a
   subagent hand-back, pasted `git status` output, an explicit local skill

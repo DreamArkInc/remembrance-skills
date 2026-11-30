@@ -70,7 +70,10 @@ When a newer verified plugin exists, Claude Code receives the locally bundled
 update command and must ask before running it. After a successful update, run
 `/reload-plugins` or fully restart Claude Code. The plugin never updates itself
 silently. Claude Code follows its exact public-mirror release and does not wait
-for unrelated npm or ClawHub surfaces. Set
+for unrelated npm or ClawHub surfaces. The notice appears once per published
+version on each machine, and again after seven days while the plugin is still
+outdated; the bundled MCP server leaves it to this hook, and a run with
+`REMEMBRANCE_UNATTENDED=1` never shows it. Set
 `REMEMBRANCE_CLIENT_UPDATE_CHECK=0` to disable the advisory check.
 
 Claude Code installations from before this startup check existed still learn
@@ -83,10 +86,14 @@ reads the organization's session skills (at most five slugs and version ids,
 never skill text) and asks Claude Code to load each one with `invoke_skill`
 before its first reply. After a compaction the hook repeats that request from a
 private per-session cache without a network call, and a resume uses the cache
-when the registry is unreachable. Each request carries the same idempotency
-key, so a repeat returns the first invocation. A pinned version that is no
-longer available is reported and skipped, never replaced. Anonymous sessions
-skip this step; set `REMEMBRANCE_SESSION_SKILLS=0` to turn it off.
+when the registry is unreachable. A start whose request fails or takes longer
+than 1.2 seconds uses the last list fetched on this machine with the same key
+(at most seven days old); without one, Claude Code is told the session skills
+could not be confirmed. A subagent's compaction gets no session skills; they
+belong to the main session. Each request carries the same idempotency key, so a
+repeat returns the first invocation. A pinned version that is no longer
+available is reported and skipped, never replaced. Anonymous sessions skip this
+step; set `REMEMBRANCE_SESSION_SKILLS=0` to turn it off.
 
 The same marketplace publishes Codex through a dedicated, independently
 validated package.
@@ -119,7 +126,7 @@ printf 'Using Codex CLI: %s\n' "$CODEX_CLI" >&2
 "$CODEX_CLI" plugin marketplace add dreamarkinc/remembrance-skills &&
   "$CODEX_CLI" plugin marketplace upgrade remembrance &&
   "$CODEX_CLI" plugin add remembrance@remembrance &&
-  "$CODEX_CLI"
+  if [ -t 0 ] && [ -t 1 ]; then "$CODEX_CLI"; else printf 'No terminal is attached, so Codex was not opened. To review the Remembrance hooks, run "%s" in a terminal.\n' "$CODEX_CLI" >&2; fi
 )
 ```
 
@@ -129,8 +136,9 @@ terminal open. It uses `CODEX_CLI` when set; otherwise it runs the newest of
 (`/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex`) and the
 older bundle paths, and stops at the first failed step.
 
-The final command opens Codex CLI for its secure hook review when Codex
-requires it.
+In a terminal, the final command opens Codex CLI for its secure hook review
+when Codex requires it. Without a terminal, as when an agent runs the block, it
+prints that next step instead and still succeeds.
 
 If Codex shows a **Hooks need review** screen, choose **Review hooks** and trust
 only the Remembrance `SessionStart`, `UserPromptSubmit`, `PostToolUse`, `Stop`,
@@ -655,10 +663,11 @@ Environment:
 - `REMEMBRANCE_AUTO_QUERY_TIMEOUT_MS`: hook request timeout. The search waits
   `3000` by default, so the server's relevance judge can take its longer
   2,000 ms hook deadline when the relevance model leaves candidates undecided;
-  the hook's other requests wait `2000`. A value applies to every hook
-  request, and one under `3000` tells the server not to wait that long. A
-  stopped search whose preference read and search both hang delays the prompt
-  about 5 s.
+  the hook's other requests wait `2000`. A search whose connection fails, or
+  that is answered 502, 503 or 504, is sent once more while 1,000 ms of its
+  time remain. A value applies to every hook request, and one under `3000`
+  tells the server not to wait that long. A stopped search whose preference
+  read and search both hang delays the prompt about 5 s.
 - `REMEMBRANCE_AUTO_QUERY_HYGIENE=0`: also searches host-generated text a
   trigger word matches (a Codex commit or pull-request generation prompt, a
   subagent hand-back, pasted `git status` output, an explicit local skill

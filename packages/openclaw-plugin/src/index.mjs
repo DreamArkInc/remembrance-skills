@@ -518,9 +518,11 @@ export async function handlePrePrompt(event, options = {}) {
       rememberPromptedRun(ownRecord, event);
     }
     let updateNotice = null;
-    // Once per OpenClaw session, like the debts.
+    // Once per OpenClaw session, like the debts; never to a subagent, which
+    // cannot ask the user.
     if (
       options.clientUpdatePromise &&
+      !ownKey &&
       !options.updateDeliveredSessions?.has(ledgerId)
     ) {
       const clientUpdate = await options.clientUpdatePromise.catch(() => null);

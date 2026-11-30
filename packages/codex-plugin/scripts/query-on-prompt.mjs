@@ -33,6 +33,7 @@ import {
   runPromptHook,
   sessionIdFor,
   sharedConfigCredentialNotice,
+  writeHookOutputAndExit,
 } from "./hook-core.mjs";
 
 function errorName(error) {
@@ -215,9 +216,7 @@ export async function main() {
     return;
   }
   const output = await handleQuery(input);
-  if (output) {
-    process.stdout.write(`${JSON.stringify(output)}\n`);
-  }
+  await writeHookOutputAndExit(output ? `${JSON.stringify(output)}\n` : "");
 }
 
 if (isEntryScript(import.meta.url)) {

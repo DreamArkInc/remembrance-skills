@@ -5,7 +5,7 @@ feedback, protected local learning, recovery, and connection diagnostics.
 Requires Node.js 22.19 or newer and Pi 1.5.2 or newer.
 
 ```sh
-pi install npm:@remembrance-ai/pi-plugin@0.2.25
+pi install npm:@remembrance-ai/pi-plugin
 ```
 
 Restart Pi after installation. The extension registers its bundled `remembrance`

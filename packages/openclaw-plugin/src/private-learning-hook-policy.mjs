@@ -53,9 +53,11 @@ const OPTIONAL_CONTEXT_ORDER = ["preference", "candidate_additional", "other"];
 const REQUIRED_SETTINGS_KIND = "required_settings";
 const REQUIRED_SETTINGS_FALLBACK =
   "Required organization settings did not fit this context. Required next step before acting: call get_effective_preferences and apply every returned required organization setting in full. If the call is unavailable, say the complete required settings could not be loaded and do not claim they were applied.";
-// A preference snapshot addition is {id, kind, text, minimum, renderPage}:
-// text is the whole snapshot, minimum the length of its zero-entry form, and
-// renderPage(maxChars) the first page that fits. It is never split or merged.
+// A preference snapshot addition is {id, kind, text, minimum,
+// requiredMinimum, renderPage}: text is the whole snapshot, minimum the
+// length of its zero-entry form, requiredMinimum the length of the first page
+// that shows every required entry, and renderPage(maxChars) the first page
+// that fits. It is never split or merged.
 const PREFERENCE_SNAPSHOT_KIND = "preference_snapshot";
 const CONTEXT_OUTPUT_ORDER = [
   ...REQUIRED_CONTEXT_ORDER.flatMap((kind) =>
@@ -381,8 +383,10 @@ function allocateCoreContext(sections, totalBudget) {
 }
 
 // Governance grows through every pass first, with the first candidate's floor
-// held back; the snapshot then takes what it needs up to its whole text, and
-// the first candidate grows from what remains.
+// held back. The first matched result's room is set aside next (owner
+// decision 1, 2026-11-15); the snapshot then takes what it needs up to its
+// whole text, paging instead of cutting that result, and the first candidate
+// grows from what remains.
 function allocateCoreContextWithSnapshot(coreGroups, snapshot, flexibleBudget) {
   const candidate = coreGroups.filter(
     (section) => section.kind === "candidate_primary",
@@ -404,8 +408,18 @@ function allocateCoreContextWithSnapshot(coreGroups, snapshot, flexibleBudget) {
     (total, section) => total + section.text.length,
     0,
   );
-  const available =
+  const firstResult = candidate.reduce(
+    (total, section) => total + firstResultReserve(section),
+    0,
+  );
+  // The room beside the first candidate's floor; the first result's own room
+  // never pages away a required entry this room holds.
+  const room =
     snapshot.minimum + flexibleBudget - candidateFloor - governanceLength;
+  const available = Math.max(
+    room - Math.max(0, firstResult - candidateFloor),
+    Math.min(room, snapshot.requiredMinimum),
+  );
   const text =
     snapshot.text.length <= available
       ? snapshot.text
@@ -418,6 +432,29 @@ function allocateCoreContextWithSnapshot(coreGroups, snapshot, flexibleBudget) {
     ),
   );
   return selected;
+}
+
+// The first matched result keeps its whole line, or its tier, slug, verdict
+// and result id plus 420 characters of a longer one (the hook's cap on that
+// summary), with its header and skill notes, plus the cut marker when
+// anything is left out. Later results in the same section are not counted.
+function firstResultReserve(section) {
+  const [first, next] = section.text.matchAll(RESULT_LINE_TEXT);
+  const line = first?.[0] ?? section.text;
+  const kept =
+    (next ? next.index - 1 : section.text.length) -
+    Math.max(
+      0,
+      line.length -
+        (line.match(RESULT_LINE_PREFIX)?.[0].length ?? 0) -
+        CORE_CONTEXT_BUDGETS[section.kind].preferred,
+    );
+  return kept < section.text.length
+    ? Math.min(
+        section.text.length,
+        kept + remainingContextMarker(section.kind).length,
+      )
+    : kept;
 }
 
 function allocateCoreContextBudgets(sections, totalBudget) {
@@ -553,9 +590,13 @@ function boundedRequiredContextSection(value, maxLength, kind) {
   if (ATOMIC_REQUIRED_CONTEXT_KINDS.has(kind)) {
     return boundedAtomicRequiredContext(normalized, maxLength, kind);
   }
-  const marker = `\n[Remaining ${contextKindLabel(kind)} context omitted; do not infer omitted guidance.]`;
+  const marker = remainingContextMarker(kind);
   const head = boundedContextHead(normalized, maxLength - marker.length);
   return `${head}${marker}`;
+}
+
+function remainingContextMarker(kind) {
+  return `\n[Remaining ${contextKindLabel(kind)} context omitted; do not infer omitted guidance.]`;
 }
 
 const SKILL_PREFERENCE_LINE_PREFIX =
@@ -859,6 +900,10 @@ export function promptContainsFirstPartyCorrection(
 const CANDIDATE_LINE = /^- \[(?:HIGH|POSSIBLE|EXPLORATORY) MATCH\]/u;
 const NOTED_CANDIDATE_LINE =
   /^- \[(?:(?:HIGH|POSSIBLE) MATCH|EXPLORATORY(?: MATCH)?)\]/u;
+// Every result line of a text, as the hook labels them.
+const RESULT_LINE_TEXT = new RegExp(`${NOTED_CANDIDATE_LINE.source}.*`, "gmu");
+// A result line's tier, slug, and verdict and result id, up to its summary.
+const RESULT_LINE_PREFIX = /^- \[[^\]]+\] \S+(?: \([^)]*\)| \[[^\]]*\])?: /u;
 
 function hookContextSections(context, additions) {
   let candidateSeen = false;
@@ -871,6 +916,7 @@ function hookContextSections(context, additions) {
             id: String(addition.id ?? "").trim() || null,
             kind: String(addition.kind ?? "").trim() || null,
             minimum: addition.minimum,
+            requiredMinimum: addition.requiredMinimum,
             renderPage: addition.renderPage,
           }
         : { text: addition, id: null, kind: null },
@@ -887,6 +933,7 @@ function hookContextSections(context, additions) {
           sourceIds: value.id ? [value.id] : [],
           sourceKey: `typed:${sections.length}:${value.id ?? ""}`,
           minimum: value.minimum,
+          requiredMinimum: value.requiredMinimum,
           renderPage: value.renderPage,
         });
       }

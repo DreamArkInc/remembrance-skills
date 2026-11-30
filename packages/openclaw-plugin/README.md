@@ -424,7 +424,10 @@ incoming messages on this computer. Older hosts can run some of these hooks
 before a conversation-access grant; see the version boundary below. Of its automatic requests, only a search carries
 text from your conversation: when a prompt looks like reusable work, the plugin
 sends a cleaned copy of it to Remembrance. Cleaning removes common secrets and
-private network addresses, and the copy is cut to 1,200 characters. Everything
+private network addresses, and the copy is cut to its first sentences, at most
+300 characters. A prompt that opens with pasted output, such as a log, a stack
+trace or a code block, is cut to its first 1,200 characters instead, so the
+request after the output is still searched. Everything
 else in that copy, such as names, code and business details, is sent as
 written. The other automatic requests carry no text from your conversation and
 no tool call's arguments or results. `REMEMBRANCE_AUTO_QUERY=0` stops the
@@ -1144,10 +1147,11 @@ text is sent.
 - `REMEMBRANCE_AUTO_QUERY_TIMEOUT_MS`: hook request timeout. The search waits
   `3000` by default, so the server's relevance judge can take its longer
   2,000 ms hook deadline when the relevance model leaves candidates undecided;
-  the hook's other requests wait `2000`. A value applies to every hook
-  request, and one under `3000` tells the server not to wait that long. A
-  stopped search whose preference read and search both hang delays the prompt
-  about 5 s.
+  the hook's other requests wait `2000`. A search whose connection fails, or
+  that is answered 502, 503 or 504, is sent once more while 1,000 ms of its
+  time remain. A value applies to every hook request, and one under `3000`
+  tells the server not to wait that long. A stopped search whose preference
+  read and search both hang delays the prompt about 5 s.
 - `REMEMBRANCE_AUTO_QUERY_HYGIENE=0`: also searches host-generated text a
   trigger word matches (a Codex commit or pull-request generation prompt, a
   subagent hand-back, pasted `git status` output, an explicit local skill

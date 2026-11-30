@@ -68,8 +68,11 @@ first reply. VS Code documents neither a start source nor a guaranteed session
 id for `SessionStart`, so a session without an id gets no request, and resume
 or compaction re-delivery depends on VS Code sending the Claude-format
 `source` field; a `compact` source repeats the request from a private
-per-session cache without a network call. Each request carries the same
-idempotency key, so a repeat returns the first invocation. A pinned version
+per-session cache without a network call. A start whose request fails or takes
+longer than 1.2 seconds uses the last list fetched on this machine with the
+same key (at most seven days old); without one, the agent is told the session
+skills could not be confirmed. Each request carries the same idempotency key,
+so a repeat returns the first invocation. A pinned version
 that is no longer available is reported and skipped, never replaced. Set
 `REMEMBRANCE_SESSION_SKILLS=0` to turn this off.
 

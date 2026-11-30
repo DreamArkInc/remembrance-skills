@@ -8,9 +8,9 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { realpathSync } from "node:fs";
+import { accessSync, constants, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { applyEdits, modify, parse, printParseErrorCode } from "jsonc-parser";
 
@@ -155,6 +155,25 @@ export function parseArguments(argv) {
   return { configPath, dryRun };
 }
 
+function commandOnPath(name, env) {
+  const extensions =
+    process.platform === "win32"
+      ? (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";")
+      : [""];
+  return (env.PATH || "").split(delimiter).some(
+    (directory) =>
+      directory &&
+      extensions.some((extension) => {
+        try {
+          accessSync(join(directory, name + extension), constants.X_OK);
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+  );
+}
+
 export async function runSetupCli(
   argv,
   io = {
@@ -162,12 +181,17 @@ export async function runSetupCli(
     write: (message) => process.stdout.write(message),
     error: (message) => console.error(message),
   },
+  env = process.env,
 ) {
   try {
     const result = await configureOpenCode(parseArguments(argv));
     if (result.written) {
+      // The config is still written: opencode may be installed later.
+      const missing = commandOnPath("opencode", env)
+        ? ""
+        : "\nopencode was not found on PATH. Install it from https://opencode.ai before restarting.";
       io.log(
-        `Configured Remembrance plugin and MCP in ${result.configPath}. Restart opencode, then call get_connection_status.`,
+        `Configured Remembrance plugin and MCP in ${result.configPath}. Restart opencode, then run the connection doctor (run_connection_doctor).${missing}`,
       );
     } else {
       io.write(result.updated);
