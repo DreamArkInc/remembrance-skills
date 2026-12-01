@@ -7,6 +7,9 @@ const BOUNDARY_SEARCH_CHARS = 96;
 export const PRIVATE_LEARNING_INSPECTOR_DIGEST =
   "sha256:79f414e69dc023c6682178594136f580d6f22314773445cc1eebe95217c2b7ae";
 
+export const PRIVATE_CAPTURE_ROUTE_SELECTION =
+  "Use capture_learning.private_skill for a verified, scoped rule intended for team reuse, even when the rule is brief. Include the decision, the observed outcome that distinguished it, and its verified scope. Use capture_learning.lesson for evidence only. If the evidence is inconclusive, give the diagnostic and leave the choice open.";
+
 const USER_CORRECTION_CAPTURE_PREFIX = [
   "Remembrance user-correction capture:",
   "This prompt may contain a first-party correction. Decide from the full conversation whether one really occurred; resolve it now and capture only a generalized lesson reusable beyond this person and repository.",
@@ -14,7 +17,7 @@ const USER_CORRECTION_CAPTURE_PREFIX = [
 const USER_CORRECTION_CAPTURE_SUFFIX =
   "Never send raw wording, repository content, paths, URLs, identifiers, or secrets; keep person-, repository-, and machine-specific facts in host-local memory.";
 const USER_CORRECTION_CAPTURE_PRIVATE_ACTION =
-  "Use capture_learning.lesson for a compact lesson or private_skill for a complete workflow, then follow its exact next_action or bounded agent_recovery instructions.";
+  "Use capture_learning.private_skill for a scoped team rule or workflow, lesson for evidence. Follow its exact next_action or bounded agent_recovery.";
 const USER_CORRECTION_CAPTURE_FALLBACK_ACTION =
   "Use the private lesson lane for a compact lesson or propose a private skill for a complete workflow.";
 

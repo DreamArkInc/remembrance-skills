@@ -76,6 +76,7 @@ import {
   composeBoundedHookContext,
   composeBoundedHookContextResult,
   estimatePreferenceSnapshotTokens,
+  PRIVATE_CAPTURE_ROUTE_SELECTION,
   PRIVATE_LEARNING_INSPECTOR_DIGEST,
   promptContainsFirstPartyCorrection,
   userCorrectionCaptureDirectiveText,
@@ -2595,15 +2596,16 @@ export function emptyQueryContext(
   env = process.env,
   governanceLines = [],
 ) {
+  const privateCaptureAuthorized = organizationPrivateLessonAuthorized(env);
   return [
     "Remembrance auto-query context:",
     `Trigger: ${reason}. The query completed but returned no matching skill or resource.`,
     ...governanceLines,
-    organizationPrivateLessonAuthorized(env)
-      ? "Use the full conversation before deciding whether the workflow is genuinely missing. A complete reusable workflow belongs in capture_learning.private_skill; a compact generalized lesson belongs in capture_learning.lesson."
+    privateCaptureAuthorized
+      ? PRIVATE_CAPTURE_ROUTE_SELECTION
       : "Use the full conversation before deciding whether the workflow is genuinely missing. Propose a skill idea only when you built a reusable workflow that the registry does not already cover.",
-    organizationPrivateLessonAuthorized(env)
-      ? "If you build a reusable workflow or discover a reusable lesson, capture each new item once with private_skill or lesson. Follow its exact next_action or bounded agent_recovery instructions."
+    privateCaptureAuthorized
+      ? "Consider the full conversation before proposing a missing workflow. Capture each new item once and follow its exact next_action or bounded agent_recovery instructions."
       : "Before finishing, submit a failure_report when the task exposed a reusable failure lesson.",
   ].join("\n");
 }
@@ -3301,7 +3303,8 @@ export function privateLessonCompletionGuidance({
       ? lifecycleRecovery
       : privateLearningLifecycleRecoveryInstruction(env);
   return [
-    "Call capture_learning once per new item: lesson for a compact generalized failure/correction, private_skill with complete instructions for a reusable procedure, or preference for a durable working preference. Follow its exact next_action or bounded agent_recovery instructions; reformulation updates the retained draft, not a new item.",
+    PRIVATE_CAPTURE_ROUTE_SELECTION,
+    "Call capture_learning once per new item. For a complete procedure supply its instructions in private_skill. For a durable working preference use preference. Follow its exact next_action or bounded agent_recovery instructions; reformulation updates the retained draft, not a new item.",
     "The router encrypts lesson and private-skill drafts locally before any network action. Do not substitute a legacy broad write, REST, another destination, or another visibility.",
     'Let the returned exact private submission action be the only authorization prompt. If the host cannot present it, ask once: "' +
       PRIVATE_LESSON_AUTHORIZATION_REQUEST_TEXT +
