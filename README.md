@@ -149,7 +149,8 @@ cannot see a persisted approval.
 ### Claude Code — plugin (skill + tools + auto-query hook)
 
 ```bash
-claude plugin marketplace add dreamarkinc/remembrance-skills
+command -v claude >/dev/null && command -v git >/dev/null || { echo 'Needs the Claude Code CLI and git on PATH. Install them, then run this again. In the Claude Code app you can instead type: /plugin marketplace add dreamarkinc/remembrance-skills' >&2; false; } &&
+claude plugin marketplace add dreamarkinc/remembrance-skills &&
 claude plugin install remembrance@remembrance
 ```
 
@@ -177,14 +178,39 @@ issues" to query from the full conversation. A task-shaped search that finds
 nothing adds nothing of its own to the context. The Stop hook closes the
 contribution loop or recovers a missed query once per task.
 
-For **org-scoped (enterprise) access**, write the org key once to the shared
-mode-0600 config that both plugin hooks and bundled local MCP read, then fully
-restart Claude Code and call `run_connection_doctor`:
+For **org-scoped (enterprise) access**, save the org key once in the shared
+mode-0600 config that both plugin hooks and bundled local MCP read: run this
+setup in a terminal and paste the key at its hidden prompt, then fully restart
+Claude Code and call `run_connection_doctor`:
 
 ```bash
-mkdir -p ~/.config/remembrance
-printf '{"apiKey":"your-org-key"}\n' > ~/.config/remembrance/config.json
-chmod 600 ~/.config/remembrance/config.json
+(
+set -eu
+set -o pipefail
+command -v node >/dev/null && command -v npx >/dev/null && node -e 'const v = process.versions.node.split(".").map(Number), m = [18, 17, 0]; process.exitCode = (v[0] - m[0] || v[1] - m[1] || v[2] - m[2]) < 0 ? 1 : 0' || {
+  echo 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org' >&2
+  exit 1
+}
+remembrance_key=
+trap 'unset remembrance_key' EXIT
+printf 'Remembrance API key: ' >&2
+read -r -s remembrance_key || {
+  printf '\nNo key was received. Run this in a terminal and enter the key at the prompt.\n' >&2
+  exit 1
+}
+printf '\n' >&2
+case $remembrance_key in ''|*[[:space:]\(\)\[\]\{\}\<\>]*)
+  while read -r -s -t 1 remembrance_key; do :; done
+  echo 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.' >&2
+  exit 1
+esac
+printf '%s' "$remembrance_key" |
+  node --input-type=module -e 'let key = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) key += chunk;
+process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.dev" }));' |
+  npx --yes @remembrance-ai/mcp-server configure --stdin
+)
 ```
 
 ### Claude Code — remote (zero install)
@@ -231,12 +257,37 @@ from nvm, volta, fnm, n, asdf, nodenv, mise, Homebrew, `/usr/local` or
 `/usr/bin`. `npx` starts `node` through PATH, so if the MCP server does not
 start, start Cursor from a terminal where `npx` works. On native Windows, the Cursor hooks resolve `scripts/node-launcher` to its `node-launcher.cmd` twin and require PowerShell 7 (`pwsh`) on Cursor's inherited PATH; these hook entries do not need `sh`.
 
-For org-scoped access, write the shared Remembrance config once:
+For org-scoped access, save the key in the shared Remembrance config once: run
+this setup in a terminal and paste the key at its hidden prompt.
 
 ```bash
-mkdir -p ~/.config/remembrance
-printf '{"apiKey":"your-org-key"}\n' > ~/.config/remembrance/config.json
-chmod 600 ~/.config/remembrance/config.json
+(
+set -eu
+set -o pipefail
+command -v node >/dev/null && command -v npx >/dev/null && node -e 'const v = process.versions.node.split(".").map(Number), m = [18, 17, 0]; process.exitCode = (v[0] - m[0] || v[1] - m[1] || v[2] - m[2]) < 0 ? 1 : 0' || {
+  echo 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org' >&2
+  exit 1
+}
+remembrance_key=
+trap 'unset remembrance_key' EXIT
+printf 'Remembrance API key: ' >&2
+read -r -s remembrance_key || {
+  printf '\nNo key was received. Run this in a terminal and enter the key at the prompt.\n' >&2
+  exit 1
+}
+printf '\n' >&2
+case $remembrance_key in ''|*[[:space:]\(\)\[\]\{\}\<\>]*)
+  while read -r -s -t 1 remembrance_key; do :; done
+  echo 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.' >&2
+  exit 1
+esac
+printf '%s' "$remembrance_key" |
+  node --input-type=module -e 'let key = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) key += chunk;
+process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.dev" }));' |
+  npx --yes @remembrance-ai/mcp-server configure --stdin
+)
 ```
 
 ### Cursor — MCP fallback
@@ -276,13 +327,38 @@ https://github.com/dreamarkinc/remembrance-skills
 
 The plugin installs the Remembrancer skill, prompt/completion hooks, and bundled
 local MCP server. An administrator must enable agent plugins and hooks in
-managed VS Code deployments. For organization access, write the shared
-mode-0600 config once:
+managed VS Code deployments. For organization access, save the key in the
+shared mode-0600 config once: run this setup in a terminal and paste the key at
+its hidden prompt.
 
 ```bash
-mkdir -p ~/.config/remembrance
-printf '{"apiKey":"your-org-key","apiUrl":"https://remembrance.dev"}\n' > ~/.config/remembrance/config.json
-chmod 600 ~/.config/remembrance/config.json
+(
+set -eu
+set -o pipefail
+command -v node >/dev/null && command -v npx >/dev/null && node -e 'const v = process.versions.node.split(".").map(Number), m = [18, 17, 0]; process.exitCode = (v[0] - m[0] || v[1] - m[1] || v[2] - m[2]) < 0 ? 1 : 0' || {
+  echo 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org' >&2
+  exit 1
+}
+remembrance_key=
+trap 'unset remembrance_key' EXIT
+printf 'Remembrance API key: ' >&2
+read -r -s remembrance_key || {
+  printf '\nNo key was received. Run this in a terminal and enter the key at the prompt.\n' >&2
+  exit 1
+}
+printf '\n' >&2
+case $remembrance_key in ''|*[[:space:]\(\)\[\]\{\}\<\>]*)
+  while read -r -s -t 1 remembrance_key; do :; done
+  echo 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.' >&2
+  exit 1
+esac
+printf '%s' "$remembrance_key" |
+  node --input-type=module -e 'let key = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) key += chunk;
+process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.dev" }));' |
+  npx --yes @remembrance-ai/mcp-server configure --stdin
+)
 ```
 
 Restart VS Code, call `run_connection_doctor`, and confirm `local_stdio_mcp`,
@@ -364,14 +440,39 @@ The prompt hook queries explicit reusable work and injects a full-conversation
 reminder for contextual follow-ups. The Stop hook recovers any eligible task
 whose query was missed, or prompts evidence after a completed use.
 
-For Codex Desktop org-scoped access, write the shared config once. Both the
+For Codex Desktop org-scoped access, save the key in the shared config once:
+run this setup in a terminal and paste the key at its hidden prompt. Both the
 native hooks and bundled local MCP server read it, so GUI process environment
 setup is unnecessary:
 
 ```bash
-mkdir -p ~/.config/remembrance
-printf '{"apiKey":"your-org-key","apiUrl":"https://remembrance.dev"}\n' > ~/.config/remembrance/config.json
-chmod 600 ~/.config/remembrance/config.json
+(
+set -eu
+set -o pipefail
+command -v node >/dev/null && command -v npx >/dev/null && node -e 'const v = process.versions.node.split(".").map(Number), m = [18, 17, 0]; process.exitCode = (v[0] - m[0] || v[1] - m[1] || v[2] - m[2]) < 0 ? 1 : 0' || {
+  echo 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org' >&2
+  exit 1
+}
+remembrance_key=
+trap 'unset remembrance_key' EXIT
+printf 'Remembrance API key: ' >&2
+read -r -s remembrance_key || {
+  printf '\nNo key was received. Run this in a terminal and enter the key at the prompt.\n' >&2
+  exit 1
+}
+printf '\n' >&2
+case $remembrance_key in ''|*[[:space:]\(\)\[\]\{\}\<\>]*)
+  while read -r -s -t 1 remembrance_key; do :; done
+  echo 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.' >&2
+  exit 1
+esac
+printf '%s' "$remembrance_key" |
+  node --input-type=module -e 'let key = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) key += chunk;
+process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.dev" }));' |
+  npx --yes @remembrance-ai/mcp-server configure --stdin
+)
 ```
 
 Fully quit and reopen Codex, then call `run_connection_doctor`. Confirm
@@ -402,7 +503,8 @@ restart Codex before verification.
 ### OpenClaw — plugin (skill + tools + conversation hooks)
 
 ```bash
-openclaw plugins install clawhub:@remembrance/openclaw-plugin
+command -v openclaw >/dev/null || { echo 'Needs the OpenClaw CLI on PATH. Install it, then run this again.' >&2; false; } &&
+openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities
 openclaw remembrance setup
 ```
 
@@ -414,12 +516,37 @@ The setup command preserves existing settings, enables the raw conversation
 hooks, and registers the installed bundled MCP by its absolute path. Managed
 environments may apply the equivalent `hooks.allowConversationAccess` and
 `mcp.servers.remembrance` config centrally. For org-scoped access, prefer the
-shared Remembrance config file:
+shared Remembrance config file: run this setup in a terminal and paste the key
+at its hidden prompt.
 
 ```bash
-mkdir -p ~/.config/remembrance
-printf '{"apiKey":"your-org-key","apiUrl":"https://remembrance.dev"}\n' > ~/.config/remembrance/config.json
-chmod 600 ~/.config/remembrance/config.json
+(
+set -eu
+set -o pipefail
+command -v node >/dev/null && command -v npx >/dev/null && node -e 'const v = process.versions.node.split(".").map(Number), m = [18, 17, 0]; process.exitCode = (v[0] - m[0] || v[1] - m[1] || v[2] - m[2]) < 0 ? 1 : 0' || {
+  echo 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org' >&2
+  exit 1
+}
+remembrance_key=
+trap 'unset remembrance_key' EXIT
+printf 'Remembrance API key: ' >&2
+read -r -s remembrance_key || {
+  printf '\nNo key was received. Run this in a terminal and enter the key at the prompt.\n' >&2
+  exit 1
+}
+printf '\n' >&2
+case $remembrance_key in ''|*[[:space:]\(\)\[\]\{\}\<\>]*)
+  while read -r -s -t 1 remembrance_key; do :; done
+  echo 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.' >&2
+  exit 1
+esac
+printf '%s' "$remembrance_key" |
+  node --input-type=module -e 'let key = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) key += chunk;
+process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.dev" }));' |
+  npx --yes @remembrance-ai/mcp-server configure --stdin
+)
 ```
 
 Use OpenClaw process env or MCP server env only when that is easier for your
@@ -471,6 +598,7 @@ redacted feedback when the session becomes idle.
 Requires Pi 1.5.2 and Node.js 22.19.0 or newer:
 
 ```bash
+command -v pi >/dev/null || { echo 'Needs Pi 1.5.2 and Node.js 22.19.0 or newer, with pi on PATH. Install them, then run this again.' >&2; false; } &&
 pi install npm:@remembrance-ai/pi-plugin
 ```
 
@@ -510,7 +638,7 @@ installation documentation is not proof that the v1 adapter is v2-qualified.
 | VS Code | Use the native Windows editor, select the intended agent harness, then **Chat: Install Plugin From Source** with `https://github.com/dreamarkinc/remembrance-skills`. Available plugin components depend on the harness and organization policy. The Remembrance MCP launcher also requires Git for Windows' `sh` on the PATH inherited by VS Code; this is a plugin dependency, separate from the editor's requirements. [Windows setup](https://code.visualstudio.com/docs/setup/windows), [agent plugins](https://code.visualstudio.com/docs/agent-customization/agent-plugins) |
 | OpenCode | With a compatible native Windows host installed, run `npx.cmd -y @remembrance-ai/opencode-plugin setup`. For current OpenCode v2, official Windows installation uses standalone binaries; keep the adapter-version boundary above. [Official installation](https://opencode.ai/docs/) |
 | Pi | With Pi 1.5.2 and Node.js 22.19.0+ installed, run `pi install npm:@remembrance-ai/pi-plugin`. Native Pi uses Git Bash by default; its optional PowerShell tool does not remove Bash from every command path. [Official Windows guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/windows.md) |
-| OpenClaw | In the environment that runs the Gateway, run `openclaw plugins install clawhub:@remembrance/openclaw-plugin`, then `openclaw remembrance setup`. Native PowerShell CLI/Gateway and WSL2 are separate supported host routes; Windows Hub's local Gateway may run in its app-owned WSL environment. [Official Windows guide](https://docs.openclaw.ai/platforms/windows), [host Node requirements](https://docs.openclaw.ai/install/node) |
+| OpenClaw | In the environment that runs the Gateway, run `openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities`, then `openclaw remembrance setup`. Native PowerShell CLI/Gateway and WSL2 are separate supported host routes; Windows Hub's local Gateway may run in its app-owned WSL environment. [Official Windows guide](https://docs.openclaw.ai/platforms/windows), [host Node requirements](https://docs.openclaw.ai/install/node) |
 | Any MCP client | Use hosted `https://remembrance.dev/api/mcp`, or test local stdio from PowerShell with `npx.cmd -y @remembrance-ai/mcp-server`. Configure process launching in the client's documented Windows form; a terminal command is not a universal MCP JSON configuration. [Official Windows MCP example](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
 
 #### Cursor Windows prerequisite
@@ -613,8 +741,10 @@ url = "https://remembrance.dev/api/mcp"
 ### Any agent — skill only (skills.sh)
 
 ```bash
-npx skills add dreamarkinc/remembrance-skills --skill remembrancer
+npx -y skills add dreamarkinc/remembrance-skills --skill remembrancer -g -y --agent YOUR_AGENT
 ```
+
+Replace YOUR_AGENT with your agent's name, for example claude-code, codex, cursor, gemini-cli, github-copilot, opencode, windsurf or zed. Needs Node.js 22.20.0 or newer.
 
 The skill tells the agent to infer short follow-ups from the full conversation,
 query before reusable work, and self-check for a missed query or contribution

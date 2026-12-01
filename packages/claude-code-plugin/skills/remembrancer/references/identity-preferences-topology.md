@@ -249,15 +249,17 @@ only when their context ids are equal too.
   themselves, as listed below.
 - **Paging.** A profile larger than the space for it arrives in pages. Page 1
   holds the required settings first and opens with "Before any other action,
-  call get_effective_preferences with page_token <t> until complete." (or
+  make the page_token call above until complete." when the header names that
+  call, and otherwise names it itself: "Before any other action, call
+  get_effective_preferences with page_token ... until complete." (or
   "... for the remaining pages." when the header says no recovery call exists;
   the last page then stays incomplete and needs no further call). Call
-  `get_effective_preferences` with that token, plus the same `keys` and
-  `task_preferences` when the status asks for them, until the header says
-  complete; only the last page does. A restart page means that the profile
-  changed or the token expired, so earlier pages are outdated. A damaged token,
-  or one issued to another caller, is refused with HTTP 422 and a message that
-  names the call that starts over.
+  `get_effective_preferences` with the `page_token` that call names, plus the
+  same `keys` and `task_preferences` when the status asks for them, until the
+  header says complete; only the last page does. A restart page means that
+  the profile changed or the token expired, so earlier pages are outdated. A
+  damaged token, or one issued to another caller, is refused with HTTP 422 and
+  a message that names the call that starts over.
 - **Truthful status.** Missing personal scopes (`organization_scope_only`),
   unavailable storage, disabled preferences, more stored settings than one read
   returns, a hook's redaction of an entry, or a cached copy each make a

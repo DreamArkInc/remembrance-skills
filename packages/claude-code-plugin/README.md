@@ -17,7 +17,8 @@ every environment; the interactive `/plugin` slash command is the equivalent but
 only inside a `claude` session):
 
 ```bash
-claude plugin marketplace add dreamarkinc/remembrance-skills
+command -v claude >/dev/null && command -v git >/dev/null || { echo 'Needs the Claude Code CLI and git on PATH. Install them, then run this again. In the Claude Code app you can instead type: /plugin marketplace add dreamarkinc/remembrance-skills' >&2; false; } &&
+claude plugin marketplace add dreamarkinc/remembrance-skills &&
 claude plugin install remembrance@remembrance
 ```
 
@@ -700,12 +701,37 @@ the organization policy can be confirmed.
 
 For the Claude Code desktop app, macOS GUI apps do not reliably inherit shell
 exports. Use the shared mode-0600 config that both the hooks and bundled MCP
-read, then fully quit and relaunch Claude Code:
+read: run this setup in a terminal and paste your key at its hidden prompt,
+then fully quit and relaunch Claude Code:
 
 ```sh
-mkdir -p ~/.config/remembrance
-printf '{"apiKey":"YOUR_ORG_KEY","apiUrl":"https://remembrance.dev"}\n' > ~/.config/remembrance/config.json
-chmod 600 ~/.config/remembrance/config.json
+(
+set -eu
+set -o pipefail
+command -v node >/dev/null && command -v npx >/dev/null && node -e 'const v = process.versions.node.split(".").map(Number), m = [18, 17, 0]; process.exitCode = (v[0] - m[0] || v[1] - m[1] || v[2] - m[2]) < 0 ? 1 : 0' || {
+  echo 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org' >&2
+  exit 1
+}
+remembrance_key=
+trap 'unset remembrance_key' EXIT
+printf 'Remembrance API key: ' >&2
+read -r -s remembrance_key || {
+  printf '\nNo key was received. Run this in a terminal and enter the key at the prompt.\n' >&2
+  exit 1
+}
+printf '\n' >&2
+case $remembrance_key in ''|*[[:space:]\(\)\[\]\{\}\<\>]*)
+  while read -r -s -t 1 remembrance_key; do :; done
+  echo 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.' >&2
+  exit 1
+esac
+printf '%s' "$remembrance_key" |
+  node --input-type=module -e 'let key = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) key += chunk;
+process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.dev" }));' |
+  npx --yes @remembrance-ai/mcp-server configure --stdin
+)
 ```
 
 The hook never blocks work on API errors. Malformed responses and timeouts

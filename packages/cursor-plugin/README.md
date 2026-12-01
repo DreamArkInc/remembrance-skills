@@ -136,12 +136,37 @@ and never edits the skill.
 ## Organization key
 
 The plugin-managed MCP server runs `npx -y @remembrance-ai/mcp-server`, which
-reads the same Remembrance config as the other native plugins:
+reads the same Remembrance config as the other native plugins. To save your key
+there, run this setup in a terminal and paste the key at its hidden prompt:
 
 ```sh
-mkdir -p ~/.config/remembrance
-printf '{"apiKey":"YOUR_ORG_KEY"}\n' > ~/.config/remembrance/config.json
-chmod 600 ~/.config/remembrance/config.json
+(
+set -eu
+set -o pipefail
+command -v node >/dev/null && command -v npx >/dev/null && node -e 'const v = process.versions.node.split(".").map(Number), m = [18, 17, 0]; process.exitCode = (v[0] - m[0] || v[1] - m[1] || v[2] - m[2]) < 0 ? 1 : 0' || {
+  echo 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org' >&2
+  exit 1
+}
+remembrance_key=
+trap 'unset remembrance_key' EXIT
+printf 'Remembrance API key: ' >&2
+read -r -s remembrance_key || {
+  printf '\nNo key was received. Run this in a terminal and enter the key at the prompt.\n' >&2
+  exit 1
+}
+printf '\n' >&2
+case $remembrance_key in ''|*[[:space:]\(\)\[\]\{\}\<\>]*)
+  while read -r -s -t 1 remembrance_key; do :; done
+  echo 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.' >&2
+  exit 1
+esac
+printf '%s' "$remembrance_key" |
+  node --input-type=module -e 'let key = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) key += chunk;
+process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.dev" }));' |
+  npx --yes @remembrance-ai/mcp-server configure --stdin
+)
 ```
 
 After restart, run MCP `run_connection_doctor` and require

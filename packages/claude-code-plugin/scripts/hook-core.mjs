@@ -365,7 +365,7 @@ printf 'Using Codex CLI: %s\\n' "$CODEX_CLI" >&2
       "After Cursor reports completion, tell the user to fully quit and reopen Cursor. The current process remains on the installed version until restart.",
   },
   openclaw: {
-    command: "openclaw plugins update remembrance\nopenclaw remembrance setup",
+    command: "openclaw plugins update remembrance --accept-capabilities\nopenclaw remembrance setup",
     update:
       "Ask the user for permission to update Remembrance. If approved, run the bundled OpenClaw update and setup commands exactly as shown.",
     restart:
@@ -11408,6 +11408,7 @@ const BEFORE_GOVERNED_WORK =
   "call get_effective_preferences before governed work";
 const COMPLETENESS_UNREPORTED =
   "this server does not report completeness; some preferences may be missing; no recovery call exists until the server is updated";
+const RECOVERY_CALL_ABOVE = "make the page_token call above";
 const REQUIRED_NOTE_GUIDANCE =
   "- A required setting is never set aside: if a step this skill requires cannot be done while following it, do not do that step and report the conflict.";
 const ADVISORY_NOTE_GUIDANCE =
@@ -11454,6 +11455,17 @@ function pointPageToken(token, start) {
 function contextIdFromClaims(claims) {
   const { p, s, dm, kh, th } = claims;
   return sha256Hex(canonicalHookJson({ p, s, dm, kh, th })).slice(0, 8);
+}
+
+/**
+ * A page token runs to hundreds of characters, so the status names its call
+ * at the first mention in reading order and points back to it after that.
+ */
+function nameCallOnce(status, call) {
+  const [before, ...after] = status.split(call);
+  return after.length === 0
+    ? status
+    : `${before}${call}${after.join(RECOVERY_CALL_ABOVE)}`;
 }
 
 /** A continuation of a token bound to keys or task preferences must resend them. */
@@ -11670,7 +11682,7 @@ function snapshotPages(input) {
     const shownLines = lines.slice(start - offset, end - offset);
     const required = shownLines.filter((line) => line.required);
     const preferences = shownLines.filter((line) => !line.required);
-    const text = [
+    const status = [
       `Remembrance preferences (profile ${digest}, context ${contextId}; ${complete ? "complete" : `incomplete: ${clauses[0]}`})`,
       ...(first && nextStart !== null
         ? [
@@ -11678,6 +11690,9 @@ function snapshotPages(input) {
           ]
         : []),
       ...clauses.slice(1).map((clause) => `Also: ${clause}.`),
+    ].join("\n");
+    const text = [
+      pageToken === null ? status : nameCallOnce(status, call),
       ...(complete && !first && shown > 0
         ? [`This page holds ${range} of ${count}, the last page.`]
         : []),

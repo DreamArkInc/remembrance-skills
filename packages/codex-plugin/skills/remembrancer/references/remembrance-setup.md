@@ -109,7 +109,8 @@ monetary or payment fields.
 Claude Code:
 
 ~~~bash
-claude plugin marketplace add dreamarkinc/remembrance-skills
+command -v claude >/dev/null && command -v git >/dev/null || { echo 'Needs the Claude Code CLI and git on PATH. Install them, then run this again. In the Claude Code app you can instead type: /plugin marketplace add dreamarkinc/remembrance-skills' >&2; false; } &&
+claude plugin marketplace add dreamarkinc/remembrance-skills &&
 claude plugin install remembrance@remembrance
 ~~~
 
@@ -174,7 +175,8 @@ Remembrance tool, complete one turn, and run `run_connection_doctor`.
 OpenClaw:
 
 ~~~bash
-openclaw plugins install clawhub:@remembrance/openclaw-plugin
+command -v openclaw >/dev/null || { echo 'Needs the OpenClaw CLI on PATH. Install it, then run this again.' >&2; false; } &&
+openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities
 openclaw remembrance setup
 ~~~
 
@@ -243,6 +245,7 @@ and contribution receipts in both local and cloud runs.
 Pi (Pi 1.5.2 and Node.js 22.19.0 or newer):
 
 ~~~bash
+command -v pi >/dev/null || { echo 'Needs Pi 1.5.2 and Node.js 22.19.0 or newer, with pi on PATH. Install them, then run this again.' >&2; false; } &&
 pi install npm:@remembrance-ai/pi-plugin
 ~~~
 
@@ -283,7 +286,7 @@ installation documentation is not proof that the v1 adapter is v2-qualified.
 | VS Code | Use the native Windows editor, select the intended agent harness, then **Chat: Install Plugin From Source** with `https://github.com/dreamarkinc/remembrance-skills`. Available plugin components depend on the harness and organization policy. The Remembrance MCP launcher also requires Git for Windows' `sh` on the PATH inherited by VS Code; this is a plugin dependency, separate from the editor's requirements. [Windows setup](https://code.visualstudio.com/docs/setup/windows), [agent plugins](https://code.visualstudio.com/docs/agent-customization/agent-plugins) |
 | OpenCode | With a compatible native Windows host installed, run `npx.cmd -y @remembrance-ai/opencode-plugin setup`. For current OpenCode v2, official Windows installation uses standalone binaries; keep the adapter-version boundary above. [Official installation](https://opencode.ai/docs/) |
 | Pi | With Pi 1.5.2 and Node.js 22.19.0+ installed, run `pi install npm:@remembrance-ai/pi-plugin`. Native Pi uses Git Bash by default; its optional PowerShell tool does not remove Bash from every command path. [Official Windows guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/windows.md) |
-| OpenClaw | In the environment that runs the Gateway, run `openclaw plugins install clawhub:@remembrance/openclaw-plugin`, then `openclaw remembrance setup`. Native PowerShell CLI/Gateway and WSL2 are separate supported host routes; Windows Hub's local Gateway may run in its app-owned WSL environment. [Official Windows guide](https://docs.openclaw.ai/platforms/windows), [host Node requirements](https://docs.openclaw.ai/install/node) |
+| OpenClaw | In the environment that runs the Gateway, run `openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities`, then `openclaw remembrance setup`. Native PowerShell CLI/Gateway and WSL2 are separate supported host routes; Windows Hub's local Gateway may run in its app-owned WSL environment. [Official Windows guide](https://docs.openclaw.ai/platforms/windows), [host Node requirements](https://docs.openclaw.ai/install/node) |
 | Any MCP client | Use hosted `https://remembrance.dev/api/mcp`, or test local stdio from PowerShell with `npx.cmd -y @remembrance-ai/mcp-server`. Configure process launching in the client's documented Windows form; a terminal command is not a universal MCP JSON configuration. [Official Windows MCP example](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
 
 #### Cursor Windows prerequisite
@@ -378,6 +381,16 @@ with its approved HTTPS base URL.
     try {
         $remembranceSecureKey = Read-Host 'Remembrance API key' -AsSecureString
         $remembranceKeyBstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($remembranceSecureKey)
+        if ([Runtime.InteropServices.Marshal]::PtrToStringBSTR($remembranceKeyBstr).Trim() -match '^$|[\s()\[\]{}<>]') {
+            if (-not [Console]::IsInputRedirected) {
+                do {
+                    Start-Sleep -Milliseconds 500
+                    $remembrancePasted = [Console]::KeyAvailable
+                    while ([Console]::KeyAvailable) { $null = [Console]::ReadKey($true) }
+                } while ($remembrancePasted)
+            }
+            throw 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.'
+        }
         $remembranceConfigJson = @{
             apiKey = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($remembranceKeyBstr)
             apiUrl = 'https://remembrance.dev'
@@ -953,12 +966,38 @@ client can approve only a whole server, keep its prompts.
 ## Enterprise/org key setup
 
 Use the least surprising shared config first. Native plugin hooks and local or
-bundled MCP servers read this file:
+bundled MCP servers read `~/.config/remembrance/config.json`. To save the key
+there, the person runs this setup in a terminal and pastes the key at its
+hidden prompt:
 
 ~~~bash
-mkdir -p ~/.config/remembrance
-printf '{"apiKey":"YOUR_ORG_KEY"}\n' > ~/.config/remembrance/config.json
-chmod 600 ~/.config/remembrance/config.json
+(
+set -eu
+set -o pipefail
+command -v node >/dev/null && command -v npx >/dev/null && node -e 'const v = process.versions.node.split(".").map(Number), m = [18, 17, 0]; process.exitCode = (v[0] - m[0] || v[1] - m[1] || v[2] - m[2]) < 0 ? 1 : 0' || {
+  echo 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org' >&2
+  exit 1
+}
+remembrance_key=
+trap 'unset remembrance_key' EXIT
+printf 'Remembrance API key: ' >&2
+read -r -s remembrance_key || {
+  printf '\nNo key was received. Run this in a terminal and enter the key at the prompt.\n' >&2
+  exit 1
+}
+printf '\n' >&2
+case $remembrance_key in ''|*[[:space:]\(\)\[\]\{\}\<\>]*)
+  while read -r -s -t 1 remembrance_key; do :; done
+  echo 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.' >&2
+  exit 1
+esac
+printf '%s' "$remembrance_key" |
+  node --input-type=module -e 'let key = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) key += chunk;
+process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.dev" }));' |
+  npx --yes @remembrance-ai/mcp-server configure --stdin
+)
 ~~~
 
 Do not infer connection scope by checking one environment variable. After
@@ -1010,7 +1049,7 @@ paths, or raw logs. Set `REMEMBRANCE_HEALTH_REPORTING=0` to disable that
 best-effort report.
 
 If no Remembrance MCP tool is visible, run
-`npx @remembrance-ai/mcp-server@0.2.34 doctor`. This safely verifies registry,
+`npx @remembrance-ai/mcp-server@0.2.35 doctor`. This safely verifies registry,
 credential, and catalog-read access outside the host, but it deliberately
 reports host registration as unobservable. Update or reinstall the native
 plugin, fully restart the host, then rerun `run_connection_doctor` inside it.
@@ -2230,7 +2269,7 @@ Restart Pi and call `run_connection_doctor` to confirm organization scope.
 ### Approve other MCP clients
 
 Register exactly `https://remembrance.dev/api/mcp` or the exact local
-`npx @remembrance-ai/mcp-server@0.2.34` command. Use the recommended organization
+`npx @remembrance-ai/mcp-server@0.2.35` command. Use the recommended organization
 tool list above when the client supports tool filtering. Supply the
 organization key through the client's secret/header mechanism, then run
 `run_connection_doctor` and require organization scope before private writes.
@@ -2267,13 +2306,13 @@ https://remembrance.dev/api/mcp
 Local stdio MCP server:
 
 ~~~bash
-npx @remembrance-ai/mcp-server@0.2.34
+npx @remembrance-ai/mcp-server@0.2.35
 ~~~
 
 Independent setup check when the host does not expose Remembrance tools:
 
 ~~~bash
-npx @remembrance-ai/mcp-server@0.2.34 doctor
+npx @remembrance-ai/mcp-server@0.2.35 doctor
 ~~~
 
 This verifies registry, credential, and catalog-read access without submitting
@@ -2362,8 +2401,10 @@ For skills.sh-compatible runtimes (or any Agent Skills provider) that can load
 filesystem skills but not native plugins or MCP:
 
 ~~~bash
-npx skills add dreamarkinc/remembrance-skills --skill remembrancer
+npx -y skills add dreamarkinc/remembrance-skills --skill remembrancer -g -y --agent YOUR_AGENT
 ~~~
+
+Replace YOUR_AGENT with your agent's name, for example claude-code, codex, cursor, gemini-cli, github-copilot, opencode, windsurf or zed. Needs Node.js 22.20.0 or newer.
 
 The entry skill is REST-only and self-contained. The same skill directory can
 be copied to ".agents/skills/remembrancer/SKILL.md" for compatible providers.

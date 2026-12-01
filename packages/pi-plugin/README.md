@@ -5,6 +5,7 @@ feedback, protected local learning, recovery, and connection diagnostics.
 Requires Node.js 22.19 or newer and Pi 1.5.2 or newer.
 
 ```sh
+command -v pi >/dev/null || { echo 'Needs Pi 1.5.2 and Node.js 22.19.0 or newer, with pi on PATH. Install them, then run this again.' >&2; false; } &&
 pi install npm:@remembrance-ai/pi-plugin
 ```
 

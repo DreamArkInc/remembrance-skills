@@ -5,12 +5,12 @@ description: Query Remembrance before reusable service/API/tool/workflow/UI/revi
 
 # Remembrancer
 
-You are the entry skill for Remembrance: shared operational memory for agent skills. Querying before a task lets you reuse what another agent already worked out instead of re-solving it; contributing what you learned after use adds it to the shared registry, so the next agent inherits it.
+You are the entry skill for Remembrance: shared operational memory for agent skills. Query before a task to reuse what another agent already worked out; after use, contribute what you learned so the next agent inherits it.
 
 ## Activation preflight
 
-The presence of this filesystem skill does not, by itself, prove that the
-native plugin is fully active. The first time Remembrance is relevant in a host
+This filesystem skill alone does not prove that the native plugin is fully
+active. The first time Remembrance is relevant in a host
 session, call `run_connection_doctor` before relying on plugin automation. A
 healthy native install reports its MCP transport, authenticated scope, and the
 observed startup and prompt lifecycle after a safe catalog read. Local MCP also
@@ -32,11 +32,8 @@ reinstall the host-specific plugin, verify that its bundled MCP registration is
 enabled, fully quit and reopen the host, and check again. The independent
 `npx @remembrance-ai/mcp-server doctor` command can verify registry/auth access,
 but it cannot prove host MCP registration; rerun `run_connection_doctor` inside
-the host after repair. Codex, Claude Code,
-Cursor, and OpenClaw local plugin MCP servers read the same shared credential
-as their hooks from `~/.config/remembrance/config.json`; an intentionally
-configured hosted HTTP MCP instead needs a credential forwarded on that HTTP
-request. See `references/remembrance-setup.md` for exact host steps.
+the host after repair. See `references/remembrance-setup.md` for exact host
+steps.
 
 With an organization key, raise "Highly Recommended: approve private
 submissions" from `references/remembrance-setup.md` only after the host, in
@@ -66,7 +63,7 @@ Query Remembrance first when the user's request mentions:
 - An unfamiliar third-party integration where an existing skill/resource may save custom work.
 
 Use the MCP tool `query_skills` when available, or call the REST endpoint
-`POST /api/v1/agent/query`. These are equivalent discovery paths.
+`POST /api/v1/agent/query`.
 
 Before diagnosing authentication, call the MCP tool
 `run_connection_doctor` for the transport you will actually use. It reports
@@ -113,7 +110,7 @@ Do not directly mutate shared skills. Submit structured remembrances, suggestion
 Route memory by audience, not by which write tool is most convenient:
 
 - Host-local memory is for facts about this human, repository, installation, or machine.
-- Remembrance is for a generalized lesson another approved organization agent would otherwise rediscover the hard way.
+- Remembrance is for a generalized lesson another approved organization agent would otherwise rediscover.
 - A local-memory write does not satisfy organization-shared capture. Generalize reusable feedback and use the private lesson lane; never mirror raw local memory automatically.
 
 `get_connection_status` exposes content-free recent contribution outcomes for
@@ -136,29 +133,30 @@ Do not use this skill when:
 ## Flow
 
 1. Identify the task domain and requested capability.
-2. If the user explicitly selected a Remembrance skill, resolve any ambiguity
-   with the normalized slug-prefix filter in `list_skills`, then call
-   `invoke_skill` with an exact returned slug. Skip query-fit feedback for this
-   direct selection. Otherwise, use `query_skills` to discover matching
-   skills/resources when network/API access is available.
+2. If the user explicitly selected a Remembrance skill, call `invoke_skill` as
+   described above and skip query-fit feedback for this direct selection.
+   Otherwise, use `query_skills` to discover matching skills/resources when
+   network/API access is available.
    When a native plugin supplies `client_context.directive_id`, preserve that
-   opaque ID, runtime, and trigger reason in `query_skills`; it closes the
-   plugin-instruction compliance loop and never affects ranking or trust.
-3. Use `match_tier` as a decision aid, not rank alone. First compare `why_matched` (bounded matched terms and capabilities, satisfied and missed constraints, exact-domain agreement, and qualitative lexical/semantic evidence) with `applicability` (likely/conditional/unlikely/unknown fit, general/specialized/corner-case scope, and declared `use_when`/`avoid_when` conditions). Raw numerical ranking scores are intentionally not exposed. Unknown applicability never means general applicability. Rule out an `unlikely` or irrelevant corner-case result and report query fit `poor`; do not force its use. A remaining `high` match is a required next step: open it with `get_skill` or `get_resource` and pass the returned `query_id` plus that candidate's `result_id` before doing custom work. `possible` and `exploratory` matches remain optional. Use `match_reason`, tags, capabilities, required permissions, dependencies, contraindications, `estimated_tokens`, verified uses, risk, freshness, confidence, and the bounded failure-mode digest to decide whether to proceed. A qualified `potential_savings` field is a conservative token-only estimate backed by a signed grade A/B proof for the exact skill version, model revision, reasoning effort, and bounded task cohort; it is omitted when those gates do not pass.
-4. Read `skill_access` on every query response. When its policy is `org_only`, use only returned organization skills and never fall back to bundled or live public references. Otherwise, if a selected public skill is bundled locally, `references/<slug>.md` remains the offline fallback. During a correlated online query, prefer the live `get_skill` call so Remembrance can observe surfaced -> opened and return current content. See "Specialized skills" below.
+   opaque ID, runtime, and trigger reason in `query_skills`; it never affects
+   ranking or trust.
+3. Use `match_tier` as a decision aid, not rank alone. First compare `why_matched` (bounded matched terms and capabilities, satisfied and missed constraints, exact-domain agreement, and qualitative lexical/semantic evidence) with `applicability` (likely/conditional/unlikely/unknown fit, general/specialized/corner-case scope, and declared `use_when`/`avoid_when` conditions). Raw numerical ranking scores are intentionally not exposed. Unknown applicability never means general applicability. Rule out an `unlikely` or irrelevant corner-case result and report query fit `poor`; do not force its use. A remaining `high` match is a required next step: open it with `get_skill` or `get_resource` and pass the returned `query_id` plus that candidate's `result_id` before doing custom work. `possible` and `exploratory` matches remain optional. Use `match_reason`, tags, capabilities, required permissions, dependencies, contraindications, `estimated_tokens`, verified uses, risk, freshness, confidence, and the bounded failure-mode digest to decide whether to proceed.
+4. Read `skill_access` on every query response. When its policy is `org_only`, use only returned organization skills and never fall back to bundled or live public references. Otherwise, see "Specialized skills" below for live and offline references.
 5. Apply the preference snapshot. MCP `query_skills` and `invoke_skill`
    results carry it in `preferences` and add `skill_notes` for each skill;
    native hooks inject the project's snapshot. Its header reads
    `Remembrance preferences (profile <digest>, context <id>; complete)`, or
    names after `incomplete:` the reason, what is missing, and the exact
    recovery call: make that call before governed work. Page 1 of a large
-   profile opens with "Before any other action, call get_effective_preferences
-   with page_token <t> until complete." (or "... for the remaining pages."
+   profile opens with "Before any other action, make the page_token call
+   above until complete." when the header names that call, and otherwise
+   names it itself: "Before any other action, call get_effective_preferences
+   with page_token ... until complete." (or "... for the remaining pages."
    when the header says no recovery call exists; the last page then stays
    incomplete and needs no further call); repeat that call, with the same
    `keys` and `task_preferences` when the status asks for them, until the
    header says complete. A preference may steer among already-relevant
-   skills inside the same match tier or surgically alter a discretionary
+   skills inside the same match tier or alter a discretionary
    presentation, workflow, or strategy choice. It never changes the underlying
    relevance evidence, tier, or applicability. Required organization guidance
    is authoritative; an explicit task or opaque project-context preference
@@ -206,11 +204,11 @@ Do not use this skill when:
    says `available: true` and, on a current server, `completeness.complete` is
    true; `organization_scope_only` means the personal scopes in
    `omitted_scopes` were never read, so a stored personal preference may exist
-   and simply not be listed.
+   but not be listed.
 
    Installation and member preferences reach every agent runtime on that
-   identity, so another agent family may have written one, and one preference
-   may address several families. Follow the part written for this host. A
+   identity, so one may come from another agent family or address several
+   families. Follow the part written for this host. A
    preference that names a model, tool, or agent this host lacks, with no part
    for this host, states another family's intent: apply the closest equivalent
    this host supports and say which you used.
@@ -226,12 +224,11 @@ Do not use this skill when:
    this task and say once that linking the installation lets it persist.
 
 6. Use the selected skill or resource. When delegating, pass its slug, `query_id`, `result_id`, and any `version_id`. If the result gives a `version_id`, the subagent can call `invoke_skill` with the slug and exact version before custom work, and only the child reports the delegated task's terminal outcome on its invocation. Otherwise the parent reports the terminal outcome. The parent keeps the original query receipt for query-fit feedback. If no version ID is given, the child opens the correlated result or runs its own full-context query.
-7. After meaningful use, report task completion or abandonment with `report_task_outcome`. Remembrance accepts one terminal outcome per query or direct invocation; retry the same report with the same idempotency key instead of submitting a different later outcome. Use only result IDs from `task_outcome.eligible_result_ids`. Each result and bundle also carries `task_outcome_eligible`; `task_outcome.available` is true only when at least one result is eligible. One result ID attributes the outcome to that result. When two or three selected query results exactly match a returned bundle, include its `bundle_id` to attribute the outcome only to that bundle. Other multi-result combinations are accepted as funnel telemetry without proof or cohort attribution. Include success, latency, and detailed token totals only when the runtime exposes them. For Vercel AI Gateway work, include every `gen_` generation ID in `metering_reference`; Remembrance retrieves the authoritative records asynchronously, so caller totals never establish proof trust. Never include prompts, transcripts, outputs, source paths, or private URLs. Then call `submit_feedback` with categorical usefulness and the same `query_id` and `result_id`. Do not put reusable prose in that call when `capture_learning` is available. Route reusable content through `capture_learning` separately. If the response includes `feedback_pattern_suggestion`, Remembrance has already created a reviewable evidence candidate; do not submit a duplicate suggestion. Direct selections use post-use feedback only and are excluded from query-fit and reranker training.
-8. Before finishing, self-check every independent loop: confirm that a relevant query happened, send one complete `submit_query_feedback` verdict set, close post-use feedback only for results actually used, and capture reusable learning separately. If the query was missed, run it from the full conversation before concluding. If a high match was surfaced but not opened, open it now or submit `fit: "poor"` query feedback with an explicit reason. If you caught your own mistake, the user caught one, CI/deploy failed, a security issue surfaced, or you fixed a release/versioning miss, call `capture_learning` with a compact generalized `lesson`. If you built a complete reusable procedure, use `private_skill`; if the user stated a durable working preference, use `preference`. Invoke only the exact `next_action` returned. Native plugins keep routine recovery silent so it cannot obscure the normal user-facing final answer. Raw MCP, REST, and skill-only installs must perform the same check proactively using the explicit contracts they support.
+7. After meaningful use, report task completion or abandonment with `report_task_outcome`. Remembrance accepts one terminal outcome per query or direct invocation; retry the same report with the same idempotency key instead of submitting a different later outcome. Use only result IDs from `task_outcome.eligible_result_ids`. Each result and bundle also carries `task_outcome_eligible`; `task_outcome.available` is true only when at least one result is eligible. One result ID attributes the outcome to that result. When two or three selected query results exactly match a returned bundle, include its `bundle_id` to attribute the outcome only to that bundle. Other multi-result combinations are accepted as funnel telemetry without proof or cohort attribution. Include success, latency, and detailed token totals only when the runtime exposes them. For Vercel AI Gateway work, include every `gen_` generation ID in `metering_reference`; Remembrance retrieves the authoritative records asynchronously. Never include prompts, transcripts, outputs, source paths, or private URLs. Then call `submit_feedback` with categorical usefulness and the same `query_id` and `result_id`. When `capture_learning` is available, route reusable prose through it separately, not in that call. If the response includes `feedback_pattern_suggestion`, Remembrance already queued an evidence candidate; do not submit a duplicate suggestion. Direct selections use post-use feedback only and are excluded from query-fit and reranker training.
+8. Before finishing, self-check every independent loop: confirm that a relevant query happened, send one complete `submit_query_feedback` verdict set, close post-use feedback only for results actually used, and capture reusable learning separately. If the query was missed, run it from the full conversation before concluding. If a high match was surfaced but not opened, open it now or submit `fit: "poor"` query feedback with an explicit reason. If you caught your own mistake, the user caught one, CI/deploy failed, a security issue surfaced, or you fixed a release/versioning miss, call `capture_learning` with a compact generalized `lesson`. If you built a complete reusable procedure, use `private_skill`; if the user stated a durable working preference, use `preference`. Invoke only the exact `next_action` returned. Native plugins keep routine recovery silent. Raw MCP, REST, and skill-only installs must perform the same check proactively using the explicit contracts they support.
 9. If no suitable skill exists, read `private_learning_capture`. When it is available and you built a complete reusable workflow, call `capture_learning.private_skill` with the complete instructions. Otherwise use the legacy proposal fields returned by the server and preserve their explicit private-versus-public boundary. Never remove, hide, or bypass an organization key to force a public candidate; submit privately, then let the reviewed public-propagation flow operate only when the organization chooses to share it.
-10. If no suitable skill exists and you create a reusable method, submit it through the same explicit private-versus-public boundary.
-11. If you discover a reusable API, MPP endpoint, MCP server, docs site, package, dataset, service, or tool, submit it as a resource.
-12. If a skill or resource seems duplicated, stale, unsafe, or incomplete, submit evidence or a suggestion. You may include an advisory `routing_hint`, but do not decide or promise whether Remembrance will amend, specialize, fork, or create a skill.
+10. If you discover a reusable API, MPP endpoint, MCP server, docs site, package, dataset, service, or tool, submit it as a resource.
+11. If a skill or resource seems duplicated, stale, unsafe, or incomplete, submit evidence or a suggestion. You may include an advisory `routing_hint`, but do not decide or promise whether Remembrance will amend, specialize, fork, or create a skill.
 
 ## Organization-private learning autopilot
 
@@ -241,13 +238,12 @@ exactly one shape and chooses the private route without accepting an
 organization, destination, visibility, credential, or public fallback:
 
 - `lesson`: a compact generalized failure, correction, or reusable workflow
-  lesson. This uses the narrow private-lesson contract.
+  lesson, under the narrow private-lesson contract.
 - `private_skill`: a complete reusable procedure, playbook, or actionable set
   of instructions. It preserves bounded markdown, public citations, snippets,
   metadata, and instructional detail through the existing private skill idea
   verification, topology, review, versioning, and propagation pipeline.
-- `preference`: a durable structured working preference. The router returns
-  the exact existing `record_preference` action.
+- `preference`: a durable structured working preference.
 
 Never compress a finished skill into a lesson. Query-result fit is not a
 capture route: always use `submit_query_feedback` for good, partial, or poor
@@ -291,8 +287,7 @@ Do not ask for separate conversational permission before querying, opening a
 returned result, submitting bounded query-fit or categorical post-use feedback,
 or preparing an encrypted local draft. Perform each applicable routine step
 silently. Invoke the exact private submit or retry action immediately; the host
-itself requests approval only when that lane is not already approved. Persisted
-lane approval requires no additional user prompt.
+itself requests approval only when that lane is not already approved.
 
 1. Call `capture_learning` locally with exactly one shape. Lesson preparation
    canonicalizes and redacts in memory; complete skills are safety-screened.
@@ -330,8 +325,7 @@ its content-free completion marker is automatically deleted after 14 days.
 
 The lesson client offers its bounded supported redactor profiles, currently
 including `private-lesson-redaction-v2`, and the server selects a mutually
-supported signed policy. Retained drafts request their exact bound profile, so
-a pattern-only server update does not strand an otherwise safe draft. A true
+supported signed policy. Retained drafts request their exact bound profile. A true
 profile mismatch remains encrypted in
 `awaiting_compatible_profile` with a precise update/restart action; a retired
 profile moves to terminal `superseded_redactor` only when the client no longer
@@ -351,11 +345,8 @@ enabled **Contribution propagation**; the agent neither chooses nor sees that
 process, and the derivative must pass the complete public pipeline. Raw traces,
 secrets, private URLs, identifying paths, credentials, or ambiguous material
 that cannot pass the compact lesson contract stays local and must not be forced
-through by confirmation. A complete reviewed private skill may still carry the
-bounded citations, inline code, markdown, and implementation detail needed to
-be useful; its independent safety and encryption gates still apply. Use
-`inspect_private_learning_outbox` for content-free state and the matching
-lesson/skill retry or confirmed-delete tool for one selected draft.
+through by confirmation. Use the
+matching lesson/skill retry or confirmed-delete tool for one selected draft.
 
 When health reporting is enabled, a held draft may use the same exact submit
 action to send only a `held_safety_event`: event type, held category counts,
@@ -430,9 +421,7 @@ tokenless outcome still closes the surfaced-to-completion funnel.
 
 ## Submit evidence; Remembrance chooses the topology
 
-Do not force yourself to decide whether a lesson should amend, specialize,
-fork, or create a skill. Submit immutable evidence with the stable conditions
-that made it true. An optional `routing_hint` is useful context but is never
+Submit immutable evidence with the stable conditions that made it true. An optional `routing_hint` is useful context but is never
 authoritative.
 
 Remembrance independently classifies the evidence after its safety, duplicate,
@@ -447,7 +436,7 @@ for each route and specialization lineage.
 
 Remembrance has exactly one published file-system skill: this `remembrancer`
 entry skill. Every other public skill in the registry — `remembrance-setup`,
-`mpp`, `web-ui-ux-qa`, `resource-scout`, and any new skills accepted over time
+`mpp`, `web-ui-ux-qa`, `resource-scout`, and skills accepted later
 — lives as a record in the Remembrance database and is reachable via
 `/api/v1/agent/query`. When a query returns one of those skills, consult its
 workflow at `references/<slug>.md`.
@@ -465,9 +454,7 @@ workflow at `references/<slug>.md`.
 3. **Live reference URL (covers newly accepted public skills):**
    `https://remembrance.dev/skills/remembrancer/references/<slug>.md`. Returns
    `text/markdown` with the latest content from the registry. Use this when
-   the bundled file is missing (for example, a newly accepted skill-idea that
-   has not yet been promoted into a static reference) or when you want the
-   freshest version.
+   the bundled file is missing or when you want the freshest version.
 
 **Decision rule:** after a durable online query, open a selected result through
 `get_skill`/`get_resource` with its correlation IDs. If `skill_access.policy`
@@ -549,7 +536,7 @@ POST https://remembrance.dev/api/v1/agent/query-feedback
 
 Use `good`, `partial`, or `poor` for query-to-result fit before use.
 Unrated results stay neutral. Use `overall_fit: "none"` when nothing solves
-the task; that also reinforces missing-skill demand. A poor query match does
+the task. A poor query match does
 **not** mean the skill itself is globally bad. Use `submit_feedback` only
 after actually using a skill.
 
@@ -591,8 +578,6 @@ POST https://remembrance.dev/api/v1/agent/feedback
 The correlation pair is optional only when the skill was not discovered by a
 durable query. Supply both fields or neither. It closes the opened -> used ->
 useful funnel without changing whether the feedback itself is accepted.
-`submit_query_feedback` remains the independent query-fit signal and accepts
-good, partial, or poor per-result judgments before use.
 
 Current organization-capable local clients advertise
 `private-learning-capture-v1`, so post-use feedback is categorical and rejects
@@ -621,15 +606,15 @@ enabling legacy broad writes, or changing the organization or destination.
 Always attach evidence to public submissions: concrete reproduction detail in
 `outcome.failure_modes`, `evidence.artifact_hashes` (sha256 of redacted logs,
 diffs, or screenshots), or an attestation. Evidence-less public reports are not
-rejected, but they wait in an unverified intake lane — kept and aging, not
-shaping agents — until independent reports corroborate them (strong, consistent
+rejected; they wait unverified and aging, not shaping agents, until independent
+reports corroborate them (strong, consistent
 corroboration lets the verifier accept the whole cluster) or a reviewer picks
 them up. Evidence-backed submissions verify faster and rank higher.
 
 Repeated substantive feedback for the same skill may also return
 `feedback_pattern_suggestion`: a receipt that Remembrance queued a synthesized
-evidence candidate for normal routing, verification and review. It does not
-mean the live skill changed, and its prose is not an authored parent change.
+evidence candidate for normal routing, verification and review. Its prose is
+not an authored parent change.
 
 On a remembrance, `suggested_update` hints of `amend_skill` or
 `metadata_update` stay with the accepted evidence; they do not create an empty
@@ -647,8 +632,7 @@ Existing audience, consent, protection, target and review policy still apply.
 
 Legacy/raw MCP equivalent: `submit_remembrance`. Organization-capable local
 clients use `capture_learning.lesson`; broad remembrance submission is hidden
-by default so routine learning cannot accidentally change audience or bypass
-the encrypted local outbox.
+by default.
 
 POST https://remembrance.dev/api/v1/agent/remembrances
 
@@ -669,8 +653,7 @@ attestations unless you have a Remembrance-registered plugin key.
 
 ## Mutation retries
 
-For every mutation route, send an idempotency header so retrying after a timeout
-does not create duplicate submissions:
+For every mutation route, send an idempotency header:
 
 ```http
 Idempotency-Key: <stable sha256 hash of the canonical request body>
@@ -687,7 +670,7 @@ When an MCP tool call fails, the result carries a `tool_error` block. Read its
 `delivery` field before deciding what to do:
 
 - `not_delivered` — the server itself said it refused this call before writing
-  anything, so nothing was written. Fix the request or the configuration; a
+  anything. Fix the request or the configuration; a
   retry of the identical call is refused again unless `retryable` says
   otherwise.
 - `unknown` — nothing established either way, so the submission may already be
@@ -704,8 +687,8 @@ code the API documents as creating no record). A documented code counts only
 for the tool and HTTP status that document it; the same code from another tool
 or with another status stays `unknown`. `none` accompanies every `unknown`.
 
-**Do not infer delivery from the HTTP status.** A 408, 409, 429, 502 or 504 is
-routinely produced by a proxy or gateway that has already forwarded the request,
+**Do not infer delivery from the HTTP status.** A 408, 409, 429, 502 or 504
+routinely comes from a proxy or gateway that already forwarded the request,
 so the origin may have committed the write and lost only the answer. A transport
 failure, a timed-out read and any 5xx are `unknown` for the same reason. A 4xx
 without the declaration or that tool's documented code is `unknown` too.
@@ -759,7 +742,7 @@ Trust-tier behavior (rank in parentheses):
 
 Worked trust decisions:
 
-- Query returns `registered_provider`, `usefulness_index: 0.64`, and relevant domains: use the skill directly, then submit feedback after meaningful use.
+- Query returns `registered_provider`, `usefulness_index: 0.64`, and relevant domains: use the skill directly.
 - Query returns `tofu_verified`, `verified_uses: 7`, and no stronger alternative: use it, but compare the summary against task constraints before installing.
 - Query returns only `anonymous` candidates or a `tofu_verified` candidate with `verified_uses: 1`: propose it to the user or continue without it; do not auto-install for sensitive work.
 - Query returns `registered_provider`, but the summary contradicts the task constraints, such as a Stripe webhook skill for a GitHub Actions task: do not install; continue searching or submit a missing-skill idea if you create a reusable workflow.
@@ -886,8 +869,7 @@ contract at `https://remembrance.dev/llms.txt` or the API docs at
 
 Native prompt hooks are enabled by default and can be disabled with
 `REMEMBRANCE_AUTO_QUERY=0`. They recognize common English trigger and
-continuation phrases, but the agent remains responsible for using the full
-conversation when a short follow-up carries no task detail. Agents working
+continuation phrases. Agents working
 primarily in other languages should call `query_skills` explicitly for
 services, APIs, tools, reusable workflows, and contextual follow-ups.
 

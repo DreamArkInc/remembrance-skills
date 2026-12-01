@@ -30,7 +30,8 @@ unavailable.
 ## Install from ClawHub
 
 ```bash
-openclaw plugins install clawhub:@remembrance/openclaw-plugin
+command -v openclaw >/dev/null || { echo 'Needs the OpenClaw CLI on PATH. Install it, then run this again.' >&2; false; } &&
+openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities
 openclaw remembrance setup
 ```
 
@@ -50,12 +51,37 @@ or directory". A manual `mcp.servers.remembrance` entry therefore needs Node.js
 
 If you only want public registry results, the plugin can run without a key. For
 private team memory, create an enterprise key in the Remembrance dashboard and
-make it available to OpenClaw:
+make it available to OpenClaw: run this setup in a terminal and paste the key at
+its hidden prompt.
 
 ```bash
-mkdir -p ~/.config/remembrance
-printf '{"apiKey":"YOUR_ORG_KEY","apiUrl":"https://remembrance.dev"}\n' > ~/.config/remembrance/config.json
-chmod 600 ~/.config/remembrance/config.json
+(
+set -eu
+set -o pipefail
+command -v node >/dev/null && command -v npx >/dev/null && node -e 'const v = process.versions.node.split(".").map(Number), m = [18, 17, 0]; process.exitCode = (v[0] - m[0] || v[1] - m[1] || v[2] - m[2]) < 0 ? 1 : 0' || {
+  echo 'Remembrance needs Node.js 18.17.0 or newer and npx on PATH: https://nodejs.org' >&2
+  exit 1
+}
+remembrance_key=
+trap 'unset remembrance_key' EXIT
+printf 'Remembrance API key: ' >&2
+read -r -s remembrance_key || {
+  printf '\nNo key was received. Run this in a terminal and enter the key at the prompt.\n' >&2
+  exit 1
+}
+printf '\n' >&2
+case $remembrance_key in ''|*[[:space:]\(\)\[\]\{\}\<\>]*)
+  while read -r -s -t 1 remembrance_key; do :; done
+  echo 'That was not a Remembrance key. Copy the key, run this setup again and paste the key at the prompt.' >&2
+  exit 1
+esac
+printf '%s' "$remembrance_key" |
+  node --input-type=module -e 'let key = "";
+process.stdin.setEncoding("utf8");
+for await (const chunk of process.stdin) key += chunk;
+process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.dev" }));' |
+  npx --yes @remembrance-ai/mcp-server configure --stdin
+)
 ```
 
 ### Native Windows
@@ -63,7 +89,7 @@ chmod 600 ~/.config/remembrance/config.json
 Windows support and secure credential setup require Remembrance 0.2.26 or newer. Install the current client, then verify the connection in the actual host.
 
 Run setup in the Windows environment that runs the Gateway; WSL uses its own
-Linux paths and environment. The Bash key-file block above is for POSIX/WSL,
+Linux paths and environment. The Bash / Zsh key setup above is for POSIX/WSL,
 not a Windows ACL recipe. Native Windows uses the shared
 `$HOME\.config\remembrance\config.json`. Follow the masked-input
 [Windows credential setup guide](../../skills/remembrancer/references/remembrance-setup.md#windows-credential-setup),
@@ -110,7 +136,7 @@ probe; those do not test the bundled plugin process.
 
 When the plugin runtime starts, it performs a bounded, credential-free release
 check. If a newer verified version exists, the agent asks before running
-`openclaw plugins update remembrance` and `openclaw remembrance setup`, then
+`openclaw plugins update remembrance --accept-capabilities` and `openclaw remembrance setup`, then
 tells the user to restart the Gateway unless the managed reload already did so
 and to begin a new session. Remembrance never updates silently. OpenClaw is
 advertised only after that exact version is publicly installable from ClawHub;
