@@ -14,7 +14,7 @@
 //
 //   PRE-prompt  (before_prompt_build): matches the user's prompt via the shared
 //     heuristic, queries Remembrance, and injects the matching skills/resources
-//     as extra system context (appendSystemContext). With an organization key
+//     as user-message context (appendContext). With an organization key
 //     every run also carries the preference snapshot; its project is the one
 //     REMEMBRANCE_PROJECT_KEY or REMEMBRANCE_PROJECT_PATH names, never the
 //     gateway's directory. It records task eligibility
@@ -577,9 +577,9 @@ export async function handlePrePrompt(event, options = {}) {
       const withNotice = [updateNotice, snapshot].filter(Boolean).join("\n\n");
       if (updateNotice && (!snapshot || withNotice.length <= budget.maxChars)) {
         markClientUpdateDelivered(options.updateDeliveredSessions, ledgerId);
-        return { appendSystemContext: withNotice };
+        return { appendContext: withNotice };
       }
-      return snapshot ? { appendSystemContext: snapshot } : undefined;
+      return snapshot ? { appendContext: snapshot } : undefined;
     }
     if (result.deliveredContextAdditionIds?.includes("client_update")) {
       markClientUpdateDelivered(options.updateDeliveredSessions, ledgerId);
@@ -605,10 +605,9 @@ export async function handlePrePrompt(event, options = {}) {
     }
     // An empty task-shape search with nothing to deliver (owner decision 34C).
     if (!result.context) return undefined;
-    // OpenClaw injects extra system context via appendSystemContext on the
-    // before_prompt_build / before_model_resolve result.
+    // Registry text belongs in the model-facing user message.
     return {
-      appendSystemContext: result.context,
+      appendContext: result.context,
     };
   } catch (error) {
     debugLog(env, "pre_prompt_error", { error: errorName(error) }, options);

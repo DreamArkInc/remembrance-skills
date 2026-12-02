@@ -234,6 +234,12 @@ openclaw mcp status --verbose
 openclaw mcp doctor remembrance --probe
 ```
 
+On OpenClaw 2026.7.1-2, a restrictive parent tool allowlist can omit MCP tools
+from a spawned agent even when the parent can call them. Verify that the child
+receives `remembrance__get_skill` and can open a matched skill under the intended
+policy. A child can receive search results and preferences through the hook even
+when its tool policy prevents opening the skill.
+
 The standalone OpenClaw policy file can require the `remembrance` server as a
 conformance check, but runtime availability still depends on plugin enablement,
 the active tool profile, `tools.deny`, and `toolFilter`. With an organization
@@ -900,8 +906,8 @@ the prompt mentions named services, APIs, CLIs, frameworks,
 deployment/CI/payment/migration workflows, MCP/resource selection, or unfamiliar
 third-party integrations. It also recognizes common context-only continuation
 phrases. On a hit or continuation it returns
-`{ appendSystemContext: "..." }` so OpenClaw injects matching results or a query
-reminder into system context. It is enabled by default; set
+`{ appendContext: "..." }` so OpenClaw injects matching results or a query
+reminder into the model-facing user message. It is enabled by default; set
 `REMEMBRANCE_AUTO_QUERY=0` to disable network auto-query. The v0.1 heuristic is
 English-first, so multilingual workflows should call `query_skills` explicitly
 when useful.
