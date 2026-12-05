@@ -23217,7 +23217,7 @@ var resolvedFindingSchema = external_exports.object({
   observed_evidence: external_exports.string().trim().min(1).max(PRIVATE_LESSON_MAX_GENERALIZED_LESSON_CHARS).describe(
     "Observed outcome that distinguished the choice, including relevant comparisons or reversals. Exclude proposed checks."
   ),
-  applicability_scope: external_exports.string().trim().min(1).max(PRIVATE_LESSON_MAX_STABLE_CONDITION_CHARS).describe(
+  applicability_scope: external_exports.string().trim().min(1).max(PRIVATE_LESSON_MAX_GENERALIZED_LESSON_CHARS).describe(
     "Verified configuration or observable condition. For unknown scope use a lesson."
   )
 }).strict();
@@ -23386,14 +23386,20 @@ var PRIVATE_CAPTURE_FALLBACK_ROUTE = `${PRIVATE_CAPTURE_ROUTE_SELECTION_GUIDANCE
 function queryPublicFallbackInstruction(allowed) {
   return allowed ? "If the API is unavailable, bundled public skill references remain available as an offline fallback. " : "This organization permits organization skills only. If the API is unavailable or its policy cannot be confirmed, do not use bundled public skill references as a fallback. ";
 }
+var PRIVATE_CAPTURE_FALLBACK_START = "If contribution submission is unavailable, call capture_learning anyway so the encrypted organization-private draft remains on this device for an authorized retry. Do not switch visibility, destination, or transport. Querying and query-fit feedback remain independent. ";
+var PRIVATE_CAPTURE_FALLBACK_END = " The exact returned submission action is organization-private. A host denial leaves the encrypted draft local and must not be retried through another transport.";
 function agentQueryPrivateCaptureFallbackText(offlinePublicFallbackAllowed, routeInstruction = PRIVATE_CAPTURE_FALLBACK_ROUTE) {
-  return "If contribution submission is unavailable, call capture_learning anyway so the encrypted organization-private draft remains on this device for an authorized retry. Do not switch visibility, destination, or transport. Querying and query-fit feedback remain independent. " + queryPublicFallbackInstruction(offlinePublicFallbackAllowed) + routeInstruction + " The exact returned submission action is organization-private. A host denial leaves the encrypted draft local and must not be retried through another transport.";
+  return PRIVATE_CAPTURE_FALLBACK_START + queryPublicFallbackInstruction(offlinePublicFallbackAllowed) + routeInstruction + PRIVATE_CAPTURE_FALLBACK_END;
 }
 function isKnownAgentQueryPrivateCaptureFallback(value, offlinePublicFallbackAllowed) {
   return value === agentQueryPrivateCaptureFallbackText(offlinePublicFallbackAllowed) || value === agentQueryPrivateCaptureFallbackText(
     offlinePublicFallbackAllowed,
     LEGACY_PRIVATE_CAPTURE_FALLBACK_ROUTE
   );
+}
+function compactAgentQueryPrivateCaptureFallback(value, offlinePublicFallbackAllowed, localGuidance) {
+  if (typeof value !== "string" || !(isKnownAgentQueryPrivateCaptureFallback(value, offlinePublicFallbackAllowed) || value === agentQueryPrivateCaptureFallbackText(offlinePublicFallbackAllowed, localGuidance))) return value;
+  return "If submission is unavailable, use capture_learning to keep the encrypted draft on this device for authorized retry. Keep visibility, destination and transport. Querying and query-fit feedback stay independent. " + value.slice(PRIVATE_CAPTURE_FALLBACK_START.length, -PRIVATE_CAPTURE_FALLBACK_END.length) + " The returned action is organization-private. After host denial the encrypted draft stays local. Never retry via another transport.";
 }
 function agentQueryContributionMessage(queryId, queryFeedbackAvailable, privateLearningCaptureAvailable, scope) {
   const queryFitInstruction = queryFeedbackAvailable ? "(2) call submit_query_feedback once for returned IDs; leave unrated results neutral; do not mark an otherwise-good skill globally not useful because it was a poor query match; " : "(2) query-fit feedback is unavailable without result IDs; ";
@@ -24280,7 +24286,7 @@ function shapeRemembranceQueryBodyForAgents(body, localReasons = []) {
   }
   return Object.fromEntries(entries);
 }
-function canRateEmptySearch(body, message) {
+function isHealthyAuthorizedSearch(body, message) {
   const access = body.skill_access;
   if (!isRecord2(access) || access.scope !== "organization" && access.scope !== "anonymous" || !(access.policy === "allow" && access.public_skills_allowed === true || access.policy === "org_only" && access.scope === "organization" && access.public_skills_allowed === false) || typeof message !== "string" || message.includes(ORGANIZATION_SKILL_UNREADABLE_NOTICE)) return false;
   const status = body.semantic_status;
@@ -24310,10 +24316,20 @@ function compactQueryBodyForAgents(body) {
   const remindTaskOutcome = outcome.available === true && typeof outcomeQueryId === "string" && outcomeQueryId.trim().length > 0;
   const { instruction: captureInstruction, ...capture2 } = body.private_learning_capture;
   const privateCapture = capture2.available === true;
-  const scope = isRecord2(body.skill_access) ? body.skill_access.scope : null;
+  const access = isRecord2(body.skill_access) ? body.skill_access : null;
+  const scope = access?.scope;
+  const offline = access?.offline_public_fallback_allowed;
   const updateNotice = isRecord2(body.client_update) ? body.client_update.notice : null;
   const message = body.contribution_directive.message;
-  const rateEmptyResult = remindQueryFeedback && feedback.tool === "submit_query_feedback" && feedbackQueryId === body.query_id && QUERY_RECEIPT_ID_PATTERN.test(body.query_id) && Array.isArray(feedback.result_ids) && feedback.result_ids.length === 0 && body.skills.length === 0 && Array.isArray(body.resources) && body.resources.length === 0 && isRecord2(body.no_results) && body.no_results.reason === "no_matching_skills_or_resources" && canRateEmptySearch(body, message);
+  const healthySearch = isHealthyAuthorizedSearch(body, message);
+  if (privateCapture && scope === "organization" && healthySearch && updateNotice == null && capture2.tool === "capture_learning" && capture2.contract_version === PRIVATE_LEARNING_CAPTURE_VERSION && jsonValuesEqual(capture2.routes, ["private_lesson", "private_skill", "preference"]) && typeof offline === "boolean" && typeof body.fallback_instruction === "string") {
+    result.fallback_instruction = compactAgentQueryPrivateCaptureFallback(
+      body.fallback_instruction,
+      offline,
+      LOCAL_PRIVATE_CAPTURE_QUERY_GUIDANCE
+    );
+  }
+  const rateEmptyResult = remindQueryFeedback && feedback.tool === "submit_query_feedback" && feedbackQueryId === body.query_id && QUERY_RECEIPT_ID_PATTERN.test(body.query_id) && Array.isArray(feedback.result_ids) && feedback.result_ids.length === 0 && body.skills.length === 0 && Array.isArray(body.resources) && body.resources.length === 0 && isRecord2(body.no_results) && body.no_results.reason === "no_matching_skills_or_resources" && healthySearch;
   let contribution = body.contribution_directive;
   if (typeof message === "string" && (scope === "organization" || scope === "anonymous") && typeof feedback.available === "boolean") {
     const routine = agentQueryContributionMessage(
@@ -24432,11 +24448,11 @@ function shapeEffectivePreferencesBodyForAgents(body, localReasons = []) {
     } : {}
   };
 }
+var LOCAL_PRIVATE_CAPTURE_QUERY_GUIDANCE = `${PRIVATE_CAPTURE_ROUTE_SELECTION_GUIDANCE} ${PRIVATE_CAPTURE_RESOLVED_FINDING_GUIDANCE} Call capture_learning once and follow only its exact next_action.`;
 function localPrivateCaptureQueryGuidance(body) {
   if (!isRecord2(body) || !isRecord2(body.skill_access) || body.skill_access.scope !== "organization" || body.skill_access.policy !== "allow" && body.skill_access.policy !== "org_only" || !isRecord2(body.private_learning_capture)) return body;
   const capture2 = body.private_learning_capture;
   if (capture2.available !== true || capture2.tool !== "capture_learning" || capture2.contract_version !== PRIVATE_LEARNING_CAPTURE_VERSION || !jsonValuesEqual(capture2.routes, ["private_lesson", "private_skill", "preference"])) return body;
-  const guidance = `${PRIVATE_CAPTURE_ROUTE_SELECTION_GUIDANCE} ${PRIVATE_CAPTURE_RESOLVED_FINDING_GUIDANCE} Call capture_learning once and follow only its exact next_action.`;
   const empty = body.no_results;
   const canRefreshNoResults = Array.isArray(body.skills) && body.skills.length === 0 && Array.isArray(body.resources) && body.resources.length === 0 && isRecord2(empty) && empty.reason === "no_matching_skills_or_resources" && empty.capture_learning_tool === capture2.tool && empty.capture_route === "private_skill" && empty.contract_version === capture2.contract_version && (empty.instruction === LEGACY_AGENT_QUERY_PRIVATE_SKILL_NO_RESULTS_INSTRUCTION || empty.instruction === AGENT_QUERY_PRIVATE_SKILL_NO_RESULTS_INSTRUCTION) && Object.keys(empty).every((key2) => [
     "reason",
@@ -24451,8 +24467,8 @@ function localPrivateCaptureQueryGuidance(body) {
   if (!canRefreshNoResults && !canRefreshFallback) return body;
   return {
     ...body,
-    ...canRefreshNoResults ? { no_results: { ...empty, instruction: guidance } } : {},
-    ...canRefreshFallback ? { fallback_instruction: agentQueryPrivateCaptureFallbackText(offline, guidance) } : {}
+    ...canRefreshNoResults ? { no_results: { ...empty, instruction: LOCAL_PRIVATE_CAPTURE_QUERY_GUIDANCE } } : {},
+    ...canRefreshFallback ? { fallback_instruction: agentQueryPrivateCaptureFallbackText(offline, LOCAL_PRIVATE_CAPTURE_QUERY_GUIDANCE) } : {}
   };
 }
 var AGENT_BODY_VIEWS = /* @__PURE__ */ new Map([
@@ -24472,8 +24488,8 @@ function remembranceMcpToolCallResult(result, toolName, localReasons = [], optio
     const view = toolName === void 0 ? void 0 : AGENT_BODY_VIEWS.get(toolName);
     const queryView = (body, reasons2) => {
       const shaped2 = shapeRemembranceQueryBodyForAgents(body, reasons2);
-      const queried = options.queryResponseDetail === "compact" ? compactQueryBodyForAgents(shaped2) : shaped2;
-      return options.localPrivateCaptureGuidance ? localPrivateCaptureQueryGuidance(queried) : queried;
+      const guided = options.localPrivateCaptureGuidance ? localPrivateCaptureQueryGuidance(shaped2) : shaped2;
+      return options.queryResponseDetail === "compact" ? compactQueryBodyForAgents(guided) : guided;
     };
     const shaped = shapeResultForAgents(
       result,
@@ -71651,7 +71667,7 @@ function inspectPrivateLearningOutbox2(input, dependencies = {}) {
 }
 var MAX_REMOTE_RESPONSE_BYTES = 4 * 1024 * 1024;
 var DOCTOR_PROBE_TIMEOUT_MS = 7500;
-var SERVER_VERSION = true ? "0.2.37" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.2.38" : "0.0.0-dev";
 var tools2 = toolDefinitions;
 var doctorCliRequested = process.argv[2] === "doctor";
 var nativeContextCliRequested = process.argv[2] === "--native-context";
@@ -75176,7 +75192,7 @@ async function runLocalConnectionDoctor(options, execution = "mcp_tool", access 
   }
   return {
     ...report,
-    status: report.status === "healthy" && privateLessonAutomation.status !== "ready" && privateLessonAutomation.status !== "not_applicable" ? "attention" : privateLearningOutbox.status !== "ready" ? "attention" : report.status,
+    status: report.status === "healthy" && (privateLessonAutomation.status !== "ready" && privateLessonAutomation.status !== "not_applicable" || privateLearningOutbox.status !== "ready") ? "attention" : report.status,
     private_lesson_automation: privateLessonAutomation,
     private_learning_outbox: privateLearningOutbox
   };
