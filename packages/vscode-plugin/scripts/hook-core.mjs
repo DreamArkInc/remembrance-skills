@@ -11593,7 +11593,8 @@ function snapshotPages(input) {
     return reason ? [reasonClause(reason)] : [];
   });
   // When no reason has a recovery call, no page ever reads complete, so page 1
-  // asks for the remaining pages instead of a repeat "until complete".
+  // asks for the remaining pages, or for the withheld text when no page
+  // remains, instead of a repeat "until complete".
   const lasting =
     reasonClauses.length > 0 &&
     reasonClauses.every((clause) => clause.includes("no recovery call exists"));
@@ -11689,7 +11690,7 @@ function snapshotPages(input) {
       `Remembrance preferences (profile ${digest}, context ${contextId}; ${complete ? "complete" : `incomplete: ${clauses[0]}`})`,
       ...(first && nextStart !== null
         ? [
-            `Before any other action, ${call} ${lasting ? "for the remaining pages" : "until complete"}.`,
+            `Before any other action, ${call} ${lasting ? (end < limit ? "for the remaining pages" : "for the withheld text") : "until complete"}.`,
           ]
         : []),
       ...clauses.slice(1).map((clause) => `Also: ${clause}.`),

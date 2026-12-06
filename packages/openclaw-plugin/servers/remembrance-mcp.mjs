@@ -23638,7 +23638,7 @@ function snapshotPages(input) {
     const status = [
       `Remembrance preferences (profile ${digest3}, context ${contextId2}; ${complete ? "complete" : `incomplete: ${clauses[0]}`})`,
       ...first && nextStart !== null ? [
-        `Before any other action, ${call} ${lasting ? "for the remaining pages" : "until complete"}.`
+        `Before any other action, ${call} ${lasting ? end < limit ? "for the remaining pages" : "for the withheld text" : "until complete"}.`
       ] : [],
       ...clauses.slice(1).map((clause) => `Also: ${clause}.`)
     ].join("\n");
@@ -71667,7 +71667,7 @@ function inspectPrivateLearningOutbox2(input, dependencies = {}) {
 }
 var MAX_REMOTE_RESPONSE_BYTES = 4 * 1024 * 1024;
 var DOCTOR_PROBE_TIMEOUT_MS = 7500;
-var SERVER_VERSION = true ? "0.2.38" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.2.39" : "0.0.0-dev";
 var tools2 = toolDefinitions;
 var doctorCliRequested = process.argv[2] === "doctor";
 var nativeContextCliRequested = process.argv[2] === "--native-context";

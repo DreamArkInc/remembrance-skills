@@ -152,6 +152,7 @@ Do not use this skill when:
    above until complete." when the header names that call, and otherwise
    names it itself: "Before any other action, call get_effective_preferences
    with page_token ... until complete." (or "... for the remaining pages."
+   or "... for the withheld text."
    when the header says no recovery call exists; the last page then stays
    incomplete and needs no further call); repeat that call, with the same
    `keys` and `task_preferences` when the status asks for them, until the

@@ -252,7 +252,8 @@ only when their context ids are equal too.
   make the page_token call above until complete." when the header names that
   call, and otherwise names it itself: "Before any other action, call
   get_effective_preferences with page_token ... until complete." (or
-  "... for the remaining pages." when the header says no recovery call exists;
+  "... for the remaining pages." or "... for the withheld text."
+  when the header says no recovery call exists;
   the last page then stays incomplete and needs no further call). Call
   `get_effective_preferences` with the `page_token` that call names, plus the
   same `keys` and `task_preferences` when the status asks for them, until the
