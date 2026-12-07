@@ -1073,7 +1073,10 @@ export function clientUserAgent(base = DEFAULT_USER_AGENT) {
 // The search text (label-fix change 2, owner-approved): the prompt's first
 // sentences, at least SEARCH_TEXT_MIN_CHARS when it has them and at most
 // SEARCH_TEXT_MAX_CHARS, so the detail of a long prompt does not dilute the
-// word match. The topic and conditions are guessed from it alone.
+// word match. The topic and conditions are guessed from it alone. A prompt of
+// up to SEARCH_TEXT_WHOLE_MAX_CHARS is sent whole: its later sentences can
+// hold the conditions that decide the match.
+const SEARCH_TEXT_WHOLE_MAX_CHARS = 600;
 const SEARCH_TEXT_MIN_CHARS = 160;
 const SEARCH_TEXT_MAX_CHARS = 300;
 // Lines shaped like pasted output: a time stamp or a bracket first, or a
@@ -1116,6 +1119,7 @@ function afterPastedBlock(text) {
 // prompt that opens with a pasted block keeps it: the block's first sentences
 // would hold no word of the request after it.
 function searchSummary(redacted, head) {
+  if (redacted.length <= SEARCH_TEXT_WHOLE_MAX_CHARS) return redacted;
   if (afterPastedBlock(redacted) !== redacted) return head;
   let summary = "";
   for (const [sentence] of redacted.matchAll(/[^.!?]+(?:[.!?]+|$)\s*/g)) {

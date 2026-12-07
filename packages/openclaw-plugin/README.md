@@ -456,10 +456,11 @@ incoming messages on this computer. Older hosts can run some of these hooks
 before a conversation-access grant; see the version boundary below. Of its automatic requests, only a search carries
 text from your conversation: when a prompt looks like reusable work, the plugin
 sends a cleaned copy of it to Remembrance. Cleaning removes common secrets and
-private network addresses, and the copy is cut to its first sentences, at most
-300 characters. A prompt that opens with pasted output, such as a log, a stack
-trace or a code block, is cut to its first 1,200 characters instead, so the
-request after the output is still searched. Everything
+private network addresses. A cleaned copy of up to 600 characters is sent
+whole; a longer one is cut to its first sentences, at most 300 characters. A
+longer prompt that opens with pasted output, such as a log, a stack trace or a
+code block, is cut to its first 1,200 characters instead, so the request after
+the output is still searched. Everything
 else in that copy, such as names, code and business details, is sent as
 written. The other automatic requests carry no text from your conversation and
 no tool call's arguments or results. `REMEMBRANCE_AUTO_QUERY=0` stops the
