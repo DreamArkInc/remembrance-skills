@@ -4,7 +4,7 @@
       "command": "npx",
       "args": [
         "-y",
-        "@remembrance-ai/mcp-server@0.2.40"
+        "@remembrance-ai/mcp-server@0.2.41"
       ],
       "env": {
         "REMEMBRANCE_PLUGIN_HOST": "cursor",
