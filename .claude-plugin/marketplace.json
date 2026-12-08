@@ -5,7 +5,7 @@
   },
   "metadata": {
     "description": "Remembrance agent skills, MCP tools, and prompt hooks.",
-    "version": "0.2.41"
+    "version": "0.2.43"
   },
   "plugins": [
     {
