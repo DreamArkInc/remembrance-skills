@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import {
+  clientTimeSweep,
   parseHookInputJson,
   checkForClientUpdate,
   HOOK_CONTEXT_BUDGETS,
@@ -28,6 +29,7 @@ function pluginVersion() {
 
 export async function handleSessionStart(input, options = {}) {
   const env = options.env ?? process.env;
+  clientTimeSweep({ env });
   const credential = resolveApiCredential(env);
   const version = options.pluginVersion ?? pluginVersion();
   const recordHealth = options.recordHealth ?? recordPluginLifecycleHealth;

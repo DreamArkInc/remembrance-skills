@@ -27,6 +27,9 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
 import {
+  clientTimeCapabilityFromAnswer,
+  clientTimeRecordPrompt,
+  clientTimeSweep,
   parseHookInputJson,
   agentLedgerIdFor,
   buildQueryPayload as buildSharedQueryPayload,
@@ -146,6 +149,29 @@ export function buildQueryPayload(
 }
 
 export async function handleHookInput(input, options = {}) {
+  return timePrompt(input, options, (options.now ?? Date.now)());
+}
+
+async function timePrompt(input, options, entry) {
+  const timing = { entry, host: "claude_code", env: options.env ?? process.env };
+  try {
+    return await queryForPrompt(input, options, timing);
+  } finally {
+    // The host stops this hook at 15 s and Windows file checks are slow, so a
+    // late hook skips the timing step to return its output in time.
+    // ponytail: fixed 8-s budget under the 15-s prompt-hook timeout in
+    // hooks.json; derive it from that timeout if the timeout changes.
+    if (
+      (options.platform ?? process.platform) !== "win32" ||
+      (options.now ?? Date.now)() - entry < 8000
+    ) {
+      clientTimeRecordPrompt(input, timing);
+      clientTimeSweep(timing);
+    }
+  }
+}
+
+async function queryForPrompt(input, options, timing) {
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? fetch;
   // Every preference read and write of this prompt names the host's project,
@@ -176,6 +202,7 @@ export async function handleHookInput(input, options = {}) {
   // A subagent's task can arrive here like a user's prompt; it is neither
   // the user's nor its parent's, so only the project's preferences apply.
   if (claimSubagentStart(input, env)) {
+    timing.subagent = true;
     debugLog(env, "skip", { reason: "subagent_prompt" }, options);
     return withAllContext(null, env, await projectSnapshot());
   }
@@ -399,6 +426,9 @@ export async function handleHookInput(input, options = {}) {
       failure = reported;
     },
   });
+  if (response) {
+    timing.cap = clientTimeCapabilityFromAnswer(response.body?.token_measurement);
+  }
   if (!response) {
     if (taskShape) recordEligibility(input, env, options);
     return respond(
@@ -687,6 +717,7 @@ async function readStdin() {
 }
 
 export async function main() {
+  const entry = Date.now();
   const raw = await readStdin();
   let input = {};
   try {
@@ -697,7 +728,7 @@ export async function main() {
     });
     return;
   }
-  const output = await handleHookInput(input);
+  const output = await timePrompt(input, {}, entry);
   await writeHookOutputAndExit(output ? `${JSON.stringify(output)}\n` : "");
 }
 

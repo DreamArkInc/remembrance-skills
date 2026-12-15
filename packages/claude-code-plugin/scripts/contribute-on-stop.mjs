@@ -48,6 +48,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  clientTimeEndTurn,
   parseHookInputJson,
   agentLedgerIdFor,
   completionContinuationReason,
@@ -307,6 +308,23 @@ export function decideContribution(input, options = {}) {
 }
 
 export async function handleStopHook(input, options = {}) {
+  return finishTurn(input, options, Date.now());
+}
+
+async function finishTurn(input, options, entry) {
+  const result = await decideStopHook(input, options);
+  try {
+    clientTimeEndTurn(input, {
+      entry,
+      env: options.env ?? process.env,
+      host: "claude_code",
+      allow: result.allow,
+    });
+  } catch {}
+  return result;
+}
+
+async function decideStopHook(input, options) {
   const env = options.env ?? process.env;
   const sessionId = input?.session_id ?? "unknown";
   const subagent = input?.hook_event_name === "SubagentStop";
@@ -384,6 +402,7 @@ async function readStdin() {
 }
 
 async function main() {
+  const entry = Date.now();
   let input = {};
   try {
     const raw = await readStdin();
@@ -394,7 +413,7 @@ async function main() {
   }
   let result;
   try {
-    result = await handleStopHook(input);
+    result = await finishTurn(input, {}, entry);
   } catch {
     // Fail open.
     return;

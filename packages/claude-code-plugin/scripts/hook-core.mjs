@@ -44,6 +44,8 @@ import {
   rmdirSync,
   rmSync,
   statSync,
+  unlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { isIP } from "node:net";
@@ -2662,7 +2664,7 @@ async function runPromptHookWithinCredentialRead(prompt, options = {}) {
       options.sessionId ?? null,
     );
   }
-  return result;
+  return result && { token_measurement_answer: null, ...result };
 }
 
 async function buildPromptHookResult(prompt, options = {}) {
@@ -3031,6 +3033,7 @@ async function buildPromptHookResult(prompt, options = {}) {
     const empty = emptyTaskShapeContext(response);
     const result = {
       consumed: true,
+      token_measurement_answer: response.body?.token_measurement ?? {},
       matched: false,
       eligible: Boolean(correctionCapture),
       reason: decision.reason,
@@ -3060,6 +3063,7 @@ async function buildPromptHookResult(prompt, options = {}) {
       : context,
     {
       consumed: true,
+      token_measurement_answer: response.body?.token_measurement ?? {},
       matched,
       eligible: true,
       highMatch: highMatchFromResponse(response),
@@ -8691,6 +8695,609 @@ export async function reportTaskOutcomesOnStop(sessionId, input, options = {}) {
   }
   writeValueEpisodeSurfaces(sessionId, records, env);
   return recorded;
+}
+
+// Elapsed times for reports observed by the two supported host adapters.
+const CLIENT_DAY = 86_400_000;
+const CLIENT_RETENTION = 30 * CLIENT_DAY;
+const CLIENT_STATE_LIMIT = 16_384;
+const clientReportPattern = /^(rpub|ipub|spub|sufpub)_[A-Za-z0-9_-]{8,96}$/;
+const claimPattern = /^c\.(\d+)\.\d+\.[potx]\.[0-9a-f]{6}$/;
+const resultPattern = /^n\.[0-9a-f]{6}\.json$/;
+
+export function clientTimeCapabilityFromAnswer(answer, at = Date.now()) {
+  return {
+    on:
+      answer?.enabled === true && Array.isArray(answer.sources) && answer.sources.includes("plugin_observed"),
+    at,
+  };
+}
+
+function clientTimeDestination(access) {
+  return sha256Hex(access.apiConfiguration.apiUrl + "\n" + (access.credential.apiKey ?? ""));
+}
+
+function clientTimeIdentity(input, host) {
+  const id = host === "claude_code" ? input.prompt_id : input.turn_id;
+  return typeof id === "string" && id.length ? sha256Hex(id).slice(0, 32) : null;
+}
+
+export function reportIdFromToolResponse(name, args, response) {
+  try {
+    if (toolResponseIndicatesFailure(response)) return null;
+    const blocks = Array.isArray(response) ? response : response?.content;
+    if (!Array.isArray(blocks) || blocks.length !== 1 || blocks[0]?.type !== "text") return null;
+    const data = JSON.parse(blocks[0].text);
+    const tool = String(name).replace(
+      /^(?:mcp__(?:plugin_remembrance_remembrance|remembrance)__|remembrance[._])/,
+      "",
+    );
+    if (tool === "submit_private_lesson_candidate" || tool === "retry_private_lesson_candidate") {
+      const receipt = data?.receipt?.payload;
+      if (
+        !["accepted_private_candidate", "duplicate"].includes(data?.status) ||
+        receipt?.status !== "accepted_private_candidate"
+      )
+        return null;
+      return validClientReportId(receipt.public_id) && receipt.public_id.startsWith("rpub_")
+        ? receipt.public_id
+        : null;
+    }
+    const id = data?.body?.public_id;
+    if (data?.ok !== true || !(data.status >= 200 && data.status < 300) || !validClientReportId(id))
+      return null;
+    if (tool === "submit_suggestion" && id.startsWith("spub_")) return id;
+    if (tool === "propose_skill_idea" && id.startsWith("ipub_")) return id;
+    if (
+      tool === "submit_feedback" &&
+      args?.query_id &&
+      args?.result_id &&
+      id.startsWith(args.summary_use ? "sufpub_" : "rpub_")
+    )
+      return id;
+  } catch {}
+  return null;
+}
+
+function validClientReportId(id) {
+  return typeof id === "string" && clientReportPattern.test(id);
+}
+
+function clientFields(value, allowed) {
+  return (
+    value &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.keys(value).every((key) => allowed.includes(key))
+  );
+}
+
+function clientNumber(value) {
+  return Number.isSafeInteger(value) && value >= 0;
+}
+
+function validClientState(state, dest) {
+  const counters = (value) =>
+    clientFields(value, ["p", "s"]) &&
+    [value.p, value.s].every((n) => clientNumber(n) && n <= CLIENT_RETENTION);
+  return (
+    clientFields(state, ["v", "dest", "cap", "turns", "reports", "seen"]) &&
+    state.v === 2 &&
+    state.dest === dest &&
+    (state.cap === null ||
+      (clientFields(state.cap, ["on", "at"]) &&
+        typeof state.cap.on === "boolean" &&
+        clientNumber(state.cap.at))) &&
+    Array.isArray(state.turns) &&
+    state.turns.length <= 16 &&
+    state.turns.every(
+      (t, i) =>
+        clientFields(t, ["n", "hid", "start", "end", "sent", "cards"]) &&
+        clientNumber(t.n) &&
+        typeof t.hid === "string" &&
+        /^[0-9a-f]{32}$/.test(t.hid) &&
+        clientNumber(t.start) &&
+        (!i || (state.turns[i - 1].n < t.n && state.turns[i - 1].start <= t.start)) &&
+        [t.end, t.sent].every((v) => v === null || (clientNumber(v) && v >= t.start)) &&
+        clientFields(t.cards, ["origin", "use"]) &&
+        Object.values(t.cards).every(counters),
+    ) &&
+    Array.isArray(state.reports) &&
+    state.reports.every(
+      (r) =>
+        clientFields(r, ["id", "card", "sub", "turn", "at", "def", "post"]) &&
+        validClientReportId(r.id) &&
+        (r.card === "origin" || r.card === "use") &&
+        (r.sub === 0 || r.sub === 1) &&
+        clientNumber(r.turn) &&
+        clientNumber(r.at) &&
+        (r.def === undefined || clientNumber(r.def)) &&
+        (r.post === undefined || (r.post === true && r.def === undefined)),
+    ) &&
+    Array.isArray(state.seen) &&
+    state.seen.length <= 128 &&
+    state.seen.every(
+      (pair) =>
+        Array.isArray(pair) &&
+        pair.length === 2 &&
+        typeof pair[0] === "string" &&
+        /^[a-f0-9]{12}$/.test(pair[0]) &&
+        clientNumber(pair[1]),
+    )
+  );
+}
+
+function clientTimeLatest(state, capture = false) {
+  return Math.max(
+    state.cap?.at ?? 0,
+    ...state.seen.map((pair) => pair[1]),
+    ...state.reports.map((r) => r.at),
+    ...state.turns.map((t) => (capture ? t.start : Math.max(t.start, t.sent ?? 0, t.end ?? 0))),
+  );
+}
+
+function clientTimeForget(state, reports) {
+  for (const r of reports) state.seen.push([sha256Hex(r.id).slice(0, 12), r.at]);
+  if (state.seen.length > 128) state.seen.splice(0, state.seen.length - 128);
+}
+
+function clearClientTurns(state) {
+  clientTimeForget(state, state.reports);
+  state.reports = [];
+  state.turns = [];
+}
+
+function pruneClientTurns(state, now) {
+  const live = (at) => now - at < CLIENT_RETENTION;
+  if (state.cap && !live(state.cap.at)) state.cap = null;
+  state.turns = state.turns.filter((t) => live(t.start)).slice(-16);
+  const kept = new Set(state.turns.map((t) => t.n));
+  state.reports = state.reports.filter((r) => {
+    if (!live(r.at)) return false;
+    if (kept.has(r.turn) && (r.def === undefined || kept.has(r.def))) return true;
+    clientTimeForget(state, [r]);
+    return false;
+  });
+  state.seen = state.seen.filter(([, at]) => live(at));
+}
+
+function effectiveClientEnd(turns, index) {
+  const t = turns[index];
+  if (!t || t.end === null) return null;
+  const longest = Math.max(0, ...Object.values(t.cards).flatMap((c) => [c.p, c.s]));
+  return Math.min(turns[index + 1]?.start ?? Infinity, Math.max(t.end, t.start + longest));
+}
+
+// Each card takes the longest parent span, or the longest child span until
+// a parent reports. Only the increase since the prior handoff is additive.
+export function clientTimeShares(source, now) {
+  const state = structuredClone(source);
+  const figures = [];
+  const pending = state.reports.splice(0);
+  clientTimeForget(state, pending);
+  for (const r of pending.slice(-32)) {
+    if (now - r.at >= CLIENT_DAY || r.at > now) continue;
+    const index = state.turns.findIndex((t) => t.n === (r.def ?? r.turn));
+    const turn = state.turns[index];
+    if (!turn) continue;
+    const deferred = r.def !== undefined;
+    if (!deferred && turn.sent !== null && r.at >= turn.sent && !r.post) continue;
+    const end = deferred ? effectiveClientEnd(state.turns, index) : r.at;
+    if (end === null) continue;
+    const span = end - turn.start;
+    if (span < 1 || span > CLIENT_RETENTION) continue;
+    const prior = turn.cards[r.card] ?? { p: 0, s: 0 };
+    const field = r.sub && !deferred ? "s" : "p";
+    const next = { ...prior, [field]: Math.max(prior[field], span) };
+    const share = (next.p || next.s) - (prior.p || prior.s);
+    if (share < 0 || share > span) continue;
+    turn.cards[r.card] = next;
+    figures.push({ report_id: r.id, span_ms: span, share_ms: share });
+  }
+  return { state, figures };
+}
+
+function timeNonce(options) {
+  return options.random?.() ?? randomBytes(3).toString("hex");
+}
+
+function timeDirectory(path) {
+  const metadata = lstatSync(path);
+  assertSecureHookDirectory(metadata);
+  if (isPosixHookRuntime() && (metadata.mode & 0o077) !== 0)
+    throw new Error("Remembrance local state permissions are not private.");
+  return metadata;
+}
+
+export function clientTimeCreate(dir, options) {
+  const tmp = join(dirname(dir), ["", "n", options.now(), process.pid, timeNonce(options)].join("."));
+  const empty = join(tmp, "s");
+  ensureSecureHookDirectory(tmp);
+  try {
+    ensureSecureHookDirectory(empty);
+    options.pause?.("created");
+    renameSync(tmp, dir);
+  } catch (error) {
+    try {
+      rmdirSync(empty);
+      rmdirSync(tmp);
+    } catch {}
+    if (!["ENOTEMPTY", "EEXIST", "EPERM"].includes(error.code)) throw error;
+  }
+}
+
+export function clientTimeAcquire(dir, role, options, create = false) {
+  let waitingSince;
+  const published = join(dir, "s");
+  const wait = new Int32Array(new SharedArrayBuffer(4));
+  options.pause?.("before-acquire");
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const now = options.now();
+    const path = join(dir, ["c", now, process.pid, role, timeNonce(options)].join("."));
+    let names;
+    try {
+      timeDirectory(dir);
+      try {
+        renameSync(published, path);
+        timeDirectory(path);
+        return { path, taken: false };
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      names = readdirSync(dir);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      names = [];
+    }
+    if (names.length === 0) {
+      if (!create) return null;
+      options.pause?.("absent");
+      clientTimeCreate(dir, options);
+      continue;
+    }
+    const claim = names.length === 1 && claimPattern.exec(names[0]);
+    waitingSince ??= performance.now();
+    const expired = performance.now() - waitingSince >= 10;
+    if (claim && (now - Number(claim[1]) >= 5000 || (expired && role === "p"))) {
+      const old = join(dir, names[0]);
+      if (old === path) continue;
+      try {
+        renameSync(old, path);
+        timeDirectory(path);
+        return { path, taken: true };
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+      }
+      continue;
+    }
+    if (expired) return null;
+    Atomics.wait(wait, 0, 0, 1);
+  }
+  return null;
+}
+
+function readClientState(path, dest) {
+  try {
+    const state = JSON.parse(readSecureHookFile(join(path, "state.json"), CLIENT_STATE_LIMIT));
+    if (validClientState(state, dest)) return state;
+  } catch (error) {
+    if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) {
+      const stat = lstatSync(join(path, "state.json"));
+      if (!stat.isFile() || stat.size <= CLIENT_STATE_LIMIT) throw error;
+    }
+  }
+  return { v: 2, dest, cap: null, turns: [], reports: [], seen: [] };
+}
+
+// Only the current owner can address files through this claim. Never make a
+// directory here: a missing path means another hook has already taken it.
+export function clientTimeCommit(path, state, options) {
+  const bytes = JSON.stringify(state);
+  if (Buffer.byteLength(bytes) > CLIENT_STATE_LIMIT) throw new RangeError();
+  const leftovers = readdirSync(path).filter((name) => resultPattern.test(name));
+  while (leftovers.length > 1) unlinkSync(join(path, leftovers.pop()));
+  const result = join(path, "n." + timeNonce(options) + ".json");
+  const target = join(path, "state.json");
+  options.pause?.("before-write");
+  writePrivateHookFile(result, bytes, { flag: "wx", mode: 0o600 });
+  options.pause?.("written");
+  renameSync(result, target);
+  options.pause?.("replaced");
+  const seconds = clientTimeLatest(state, true) / 1000;
+  utimesSync(target, seconds, seconds);
+  for (const name of leftovers) unlinkSync(join(path, name));
+  options.pause?.("publish");
+  renameSync(path, join(dirname(path), "s"));
+}
+
+export function clientTimeRemove(path, options) {
+  for (const name of readdirSync(path)) {
+    if (name !== "state.json" && !resultPattern.test(name)) return;
+    options.pause?.("unlink");
+    unlinkSync(join(path, name));
+  }
+  options.pause?.("remove-claim");
+  rmdirSync(path);
+  options.pause?.("remove-session");
+  try {
+    rmdirSync(dirname(path));
+  } catch (error) {
+    if (!["ENOENT", "ENOTEMPTY"].includes(error.code)) throw error;
+  }
+}
+
+function clientTimeFresh(at, now) {
+  return clientNumber(at) && now >= at && now - at < CLIENT_DAY;
+}
+
+function clientTimeTransition(input, role, options, change, sessionHashOverride) {
+  try {
+    if (!sessionHashOverride && (typeof input?.session_id !== "string" || !input.session_id)) return false;
+    const { env = process.env, now = Date.now } = options;
+    const settings = { ...options, now };
+    const base = join(usageDir(env), "client-time");
+    const create = role === "p" && options.cap?.on && clientTimeFresh(options.cap.at, now());
+    if (create) {
+      ensureSecureHookDirectory(usageDir(env));
+      ensureSecureHookDirectory(base);
+    } else {
+      timeDirectory(usageDir(env));
+      timeDirectory(base);
+    }
+    const dir = join(base, sessionHashOverride ?? sessionHash(input.session_id));
+    const access = resolveApiAccessSnapshot(env);
+    const dest = clientTimeDestination(access);
+    const owner = clientTimeAcquire(dir, role, settings, create);
+    if (!owner) return false;
+    const { path, taken } = owner;
+    settings.pause?.("acquired", taken);
+    const state = readClientState(path, dest);
+    const time = now();
+    if (taken) clearClientTurns(state);
+    pruneClientTurns(state, time);
+    const result = change(state, time, taken, clientTimeLatest(state)) ?? {};
+    if (result.remove || (!state.cap && !state.turns.length && !state.reports.length && !state.seen.length)) {
+      clientTimeRemove(path, settings);
+      return false;
+    }
+    clientTimeCommit(path, state, settings);
+    if (result.figures?.length) {
+      const data = { dest, cap_at: state.cap.at, figures: result.figures };
+      if (options.send) options.send(data);
+      else launchClientTimes(data, env);
+    }
+    return Boolean(result.recorded);
+  } catch {
+    return false;
+  }
+}
+
+export function clientTimeRecordPrompt(input, options = {}) {
+  if (input?.agent_id || options.subagent) return false;
+  return clientTimeTransition(input, "p", options, (state, now, taken, latest) => {
+    const backwards = now < latest;
+    if (backwards) clearClientTurns(state);
+    if (options.cap) state.cap = options.cap;
+    if (!state.cap?.on || now - state.cap.at >= CLIENT_DAY) return { remove: true };
+    const hid = clientTimeIdentity(input, options.host);
+    if (backwards || taken || !hid || state.turns.some((t) => t.hid === hid)) return;
+    const n = (state.turns.at(-1)?.n ?? 0) + 1;
+    if (!Number.isSafeInteger(n)) return;
+    state.turns.push({
+      n,
+      hid,
+      start: Math.max(options.entry ?? now, latest),
+      end: null,
+      sent: null,
+      cards: {},
+    });
+    pruneClientTurns(state, now);
+    while (JSON.stringify(state).length > CLIENT_STATE_LIMIT && state.turns.length) {
+      state.turns.shift();
+      pruneClientTurns(state, now);
+    }
+    return { recorded: true };
+  });
+}
+
+export function clientTimeObserveReport(input, options = {}) {
+  const { id, closed = [] } = options;
+  if (!validClientReportId(id)) return false;
+  return clientTimeTransition(input, "o", options, (state, now, taken, latest) => {
+    const turn = state.turns.at(-1);
+    if (taken || now < latest || !turn || !state.cap?.on || !clientTimeFresh(state.cap.at, now)) return;
+    const sub = input.agent_id ? 1 : 0;
+    if (!sub && turn.hid !== clientTimeIdentity(input, options.host)) return;
+    const digest = sha256Hex(id).slice(0, 12);
+    if (state.seen.some(([h]) => h === digest) || state.reports.some((r) => r.id === id)) return;
+    const card =
+      normalizedCompletionToolName(input.tool_name) === "submit_feedback" || id.startsWith("sufpub_")
+        ? "use"
+        : "origin";
+    const report = { id, card, sub, turn: turn.n, at: now };
+    const dates = closed.map((o) => Date.parse(o.created_at));
+    if (!dates.every(clientNumber)) return;
+    if (dates.some((t) => t < turn.start)) {
+      const earlier = state.turns.find((t, i) => {
+        const end = effectiveClientEnd(state.turns, i);
+        return end !== null && dates.every((d) => d >= t.start && d <= end);
+      });
+      if (!earlier) return;
+      report.def = earlier.n;
+    }
+    state.reports.push(report);
+    if (JSON.stringify(state).length > CLIENT_STATE_LIMIT) {
+      state.reports.pop();
+      return;
+    }
+    return { recorded: true };
+  });
+}
+
+export function clientTimeEndTurn(input, options = {}) {
+  const stop = input?.hook_event_name === "Stop";
+  if (
+    input?.agent_id ||
+    !(stop || (options.host === "claude_code" && input?.hook_event_name === "StopFailure"))
+  )
+    return false;
+  return clientTimeTransition(input, "t", options, (state, now, taken, latest) => {
+    if (taken) return;
+    const entry = options.entry ?? now;
+    const hid = clientTimeIdentity(input, options.host);
+    const selected = state.turns.findLast((t) => t.hid === hid && t.start <= entry);
+    const current = state.turns.at(-1);
+    const continuation = input.stop_hook_active === true;
+    const candidate = selected ?? state.turns.findLast((t) => t.start <= entry);
+    if (
+      (selected && selected !== current) ||
+      (stop && !continuation && candidate && candidate.sent !== null)
+    ) {
+      clearClientTurns(state);
+      return;
+    }
+    if (
+      !selected ||
+      options.allow === false ||
+      now < latest ||
+      !state.cap?.on ||
+      !clientTimeFresh(state.cap.at, now)
+    )
+      return;
+    if (selected.sent !== null) {
+      if (!continuation) return;
+      selected.end = now;
+      for (const report of state.reports) {
+        if (report.turn === selected.n && report.def === undefined && report.at >= selected.sent)
+          report.post = true;
+      }
+      while (JSON.stringify(state).length > CLIENT_STATE_LIMIT && state.reports.length)
+        clientTimeForget(state, state.reports.splice(0, 1));
+      return;
+    }
+    selected.end = now;
+    selected.sent = now;
+    const result = clientTimeShares(state, now);
+    Object.assign(state, result.state);
+    return { recorded: true, figures: result.figures };
+  });
+}
+
+export function clientTimeRemoveSession(input, options = {}) {
+  return clientTimeTransition(input, "x", options, () => ({ remove: true }));
+}
+
+export function clientTimeSweep(options = {}) {
+  try {
+    const base = join(usageDir(options.env), "client-time");
+    timeDirectory(usageDir(options.env));
+    timeDirectory(base);
+    const now = (options.now ?? Date.now)();
+    for (const name of readdirSync(base)) {
+      try {
+        const dir = join(base, name);
+        const draft = /^\.n\.(\d+)\.\d+\.[0-9a-f]{6}$/.exec(name);
+        if (draft && now - Number(draft[1]) >= 5000) {
+          timeDirectory(dir);
+          try {
+            rmdirSync(join(dir, "s"));
+          } catch (error) {
+            if (error.code !== "ENOENT") throw error;
+          }
+          rmdirSync(dir);
+          continue;
+        }
+        if (!/^[0-9a-f]{16}$/.test(name)) continue;
+        timeDirectory(dir);
+        const published = join(dir, "s");
+        let modified;
+        try {
+          const empty = timeDirectory(published);
+          modified =
+            lstatSync(join(published, "state.json"), { throwIfNoEntry: false })?.mtimeMs ?? empty.mtimeMs;
+        } catch (error) {
+          if (error.code !== "ENOENT") throw error;
+          const names = readdirSync(dir);
+          if (!names.length) {
+            rmdirSync(dir);
+            continue;
+          }
+          const match = names.length === 1 && claimPattern.exec(names[0]);
+          if (!match || now - Number(match[1]) < 5000) continue;
+        }
+        if (modified !== undefined && now - modified < CLIENT_RETENTION) continue;
+        clientTimeTransition(null, "x", options, () => {}, name);
+      } catch {}
+    }
+  } catch {}
+}
+
+function launchClientTimes(data, env) {
+  const bytes = JSON.stringify(data);
+  if (Buffer.byteLength(bytes) > 8192) return;
+  const script = fileURLToPath(new URL("./client-report-time-send.mjs", import.meta.url));
+  const child = spawn(process.execPath, [script], {
+    env,
+    detached: true,
+    stdio: ["pipe", "ignore", "ignore"],
+    windowsHide: true,
+  });
+  child.on("error", () => {});
+  child.stdin.on("error", () => {});
+  child.stdin.end(bytes);
+  child.unref();
+}
+
+export async function postClientReportTimes(data, options = {}) {
+  const { env = process.env, now = Date.now } = options;
+  try {
+    if (
+      !clientFields(data, ["dest", "cap_at", "figures"]) ||
+      !clientTimeFresh(data.cap_at, now()) ||
+      !Array.isArray(data.figures) ||
+      !data.figures.length ||
+      data.figures.length > 32 ||
+      !data.figures.every(
+        (f) =>
+          clientFields(f, ["report_id", "span_ms", "share_ms"]) &&
+          validClientReportId(f.report_id) &&
+          clientNumber(f.span_ms) &&
+          f.span_ms > 0 &&
+          f.span_ms <= CLIENT_RETENTION &&
+          clientNumber(f.share_ms) &&
+          f.share_ms <= f.span_ms,
+      ) ||
+      Buffer.byteLength(JSON.stringify(data)) > 8192
+    )
+      return false;
+    const access = resolveApiAccessSnapshot(env);
+    if (
+      isUnusableConfigurationSource(access.credential.source) ||
+      data.dest !== clientTimeDestination(access)
+    )
+      return false;
+    const { name } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    if (name !== "@remembrance/codex-plugin" && name !== "@remembrance/claude-code-plugin") return false;
+    const runtime = name === "@remembrance/codex-plugin" ? "codex" : "claude_code";
+    const headers = {
+      "content-type": "application/json",
+      "user-agent": clientUserAgent(name),
+    };
+    if (access.credential.apiKey) headers["x-remembrance-api-key"] = access.credential.apiKey;
+    const session = readHookPrincipalSession(runtime, env, access);
+    if (session?.token) headers["x-remembrance-principal-session"] = session.token;
+    const body = JSON.stringify({ figures: data.figures });
+    if (!clientTimeFresh(data.cap_at, now())) return false;
+    const response = await requestHookRegistry(
+      options.fetchImpl ?? fetch,
+      access.apiConfiguration.apiUrl + "/api/v1/agent/client-report-times",
+      { method: "POST", headers, body, signal: AbortSignal.timeout(3000) },
+    );
+    void response.body?.cancel()?.catch(() => {});
+    return response.ok;
+  } catch {
+    return false;
+  }
 }
 
 async function postTaskOutcome(payload, options = {}) {

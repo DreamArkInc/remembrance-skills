@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import process from "node:process";
 import { inspectCodexHookTrust } from "./codex-hook-trust.mjs";
 import {
+  clientTimeSweep,
   parseHookInputJson,
   checkForClientUpdate,
   estimatePreferenceSnapshotTokens,
@@ -30,6 +31,7 @@ function pluginVersion() {
 
 export async function handleSessionStart(input, options = {}) {
   const env = options.env ?? process.env;
+  clientTimeSweep({ env });
   const credential = resolveApiCredential(env);
   const version = options.pluginVersion ?? pluginVersion();
   const hostVersion = String(

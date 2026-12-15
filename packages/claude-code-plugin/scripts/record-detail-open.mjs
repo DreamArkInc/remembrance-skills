@@ -2,6 +2,8 @@
 
 import process from "node:process";
 import {
+  clientTimeObserveReport,
+  reportIdFromToolResponse,
   parseHookInputJson,
   agentLedgerIdFor,
   bindPrivateSkillNativeCapture,
@@ -168,6 +170,15 @@ export async function handlePostToolUse(input, options = {}) {
       toolResponse(input),
       env,
     );
+    const id = reportIdFromToolResponse(name, toolArguments(input), toolResponse(input));
+    if (id) {
+      clientTimeObserveReport({ ...input, tool_name: name }, {
+        host: "claude_code",
+        env,
+        id,
+        closed: observation.closed,
+      });
+    }
     if (responseRequestsRemembranceFollowup(toolResponse(input))) {
       return {
         recorded: true,

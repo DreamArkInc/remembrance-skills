@@ -644,6 +644,37 @@ If MCP tools are unavailable, use the REST contract from
 `https://remembrance.dev/llms.txt` or the API docs at
 `https://remembrance.dev/docs/api`.
 
+### Elapsed-time measurement (pilot)
+
+When your organization's measurement is on and the Remembrance server accepts
+client-measured times, this plugin times each agent turn on your machine:
+
+- **What it measures:** for each report the agent sends to Remembrance, the
+  time from the prompt that started the turn to the report. That includes tool
+  runs, approvals and other waits inside the turn, but not the time between
+  turns. A report that the plugin had been expecting since an earlier turn
+  takes that turn's whole time instead.
+- **Totals:** each turn counts once on a usage card, so a task that took
+  several turns shows the sum of their times.
+- **What it sends:** at most one request per turn, after the turn ends, to your
+  configured Remembrance API URL, with the plugin's usual sign-in headers. For
+  each report it holds the report's public id and two numbers: the measured
+  milliseconds and the share they add to the card's total. Prompts, code, file
+  paths, tool input and output, and model text are never sent. A failed request
+  is not retried.
+- **What it keeps on this machine:** a `client-time` folder inside the plugin's
+  private usage folder (`remembrance-usage-<owner>` in the system temporary
+  directory, or `$REMEMBRANCE_USAGE_DIR` when set). It holds report ids, times,
+  counters and hashes, never prompts, code, paths or keys, and at most 49,152
+  bytes per session. The plugin removes files only while it runs. Entries older
+  than 30 days are never used or sent, and a session's files are removed once
+  their newest entry is 30 days old. When measurement is off, a session's files
+  are removed at its next prompt. Files of a session that ended without notice
+  stay until the plugin runs again on this machine, or until the operating
+  system or you remove them.
+- Timing never blocks or changes your work: if a step fails, the turn goes on
+  without a figure.
+
 Environment:
 
 - `REMEMBRANCE_API_URL`: API origin. Defaults to `https://remembrance.dev`.

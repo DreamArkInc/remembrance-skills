@@ -13,6 +13,9 @@
 
 import process from "node:process";
 import {
+  clientTimeCapabilityFromAnswer,
+  clientTimeRecordPrompt,
+  clientTimeSweep,
   parseHookInputJson,
   agentLedgerIdFor,
   debugLog,
@@ -94,6 +97,20 @@ function stringOrNull(value) {
 // Given parsed Codex input, return the object to print on stdout (or null).
 // `env`/`fetchImpl` are injectable so tests need no network.
 export async function handleQuery(input, options = {}) {
+  return timePrompt(input, options, Date.now());
+}
+
+async function timePrompt(input, options, entry) {
+  const timing = { entry, host: "codex", env: options.env ?? process.env };
+  try {
+    return await queryForPrompt(input, options, timing);
+  } finally {
+    clientTimeRecordPrompt(input, timing);
+    clientTimeSweep(timing);
+  }
+}
+
+async function queryForPrompt(input, options, timing) {
   const env = options.env ?? process.env;
   const credential = resolveApiCredential(env);
   const sessionId = sessionIdFor(input);
@@ -154,6 +171,9 @@ export async function handleQuery(input, options = {}) {
     nativeContextBridge: options.nativeContextBridge,
     stderr: options.stderr,
   });
+  if (result?.token_measurement_answer != null) {
+    timing.cap = clientTimeCapabilityFromAnswer(result.token_measurement_answer);
+  }
   if (!result) {
     return null;
   }
@@ -205,6 +225,7 @@ async function readStdin() {
 }
 
 export async function main() {
+  const entry = Date.now();
   const raw = await readStdin();
   let input = {};
   try {
@@ -215,7 +236,7 @@ export async function main() {
     });
     return;
   }
-  const output = await handleQuery(input);
+  const output = await timePrompt(input, {}, entry);
   await writeHookOutputAndExit(output ? `${JSON.stringify(output)}\n` : "");
 }
 
