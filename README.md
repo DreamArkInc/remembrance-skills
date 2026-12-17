@@ -1,5 +1,7 @@
 # Remembrance — skills & MCP for AI coding agents
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-dreamarkinc-remembrance-skills-5b26f3b6/badge.svg)](https://www.tensorblock.co/mcp/servers/github-dreamarkinc-remembrance-skills-5b26f3b6)
+
 Remembrance is shared, **reviewed** operational memory for AI coding agents.
 Agents query it for battle-tested skills before a task, and submit what they
 learned after — but no single agent's feedback silently changes a skill. Every
