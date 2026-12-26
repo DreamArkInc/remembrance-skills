@@ -8713,6 +8713,11 @@ export function clientTimeCapabilityFromAnswer(answer, at = Date.now()) {
   };
 }
 
+export {
+  usageDir, sessionHash, validClientReportId, validClientState,
+  clientTimeDestination, launchClientTimes, isUnusableConfigurationSource, hookRegistryHeaders,
+};
+
 function clientTimeDestination(access) {
   return sha256Hex(access.apiConfiguration.apiUrl + "\n" + (access.credential.apiKey ?? ""));
 }

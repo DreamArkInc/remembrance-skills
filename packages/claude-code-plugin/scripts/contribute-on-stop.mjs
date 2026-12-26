@@ -49,6 +49,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   clientTimeEndTurn,
+  launchClientTimes,
   parseHookInputJson,
   agentLedgerIdFor,
   completionContinuationReason,
@@ -69,6 +70,7 @@ import {
   resolveApiCredential,
   transferSubagentObligations,
 } from "./hook-core.mjs";
+import { clientTokensSupported, tokenStep } from "./client-token-store.mjs";
 
 const MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024;
 // Claude Code names MCP tools mcp__<server>__<tool>; VS Code names them
@@ -314,12 +316,20 @@ export async function handleStopHook(input, options = {}) {
 async function finishTurn(input, options, entry) {
   const result = await decideStopHook(input, options);
   try {
+    const env = options.env ?? process.env;
+    const collect = clientTokensSupported && input?.hook_event_name === "Stop";
+    let dispatched;
     clientTimeEndTurn(input, {
       entry,
-      env: options.env ?? process.env,
+      env,
       host: "claude_code",
       allow: result.allow,
+      send: collect ? data => {
+        launchClientTimes(data, env);
+        dispatched = data;
+      } : undefined,
     });
+    if (collect) await tokenStep(input, { env, dispatched });
   } catch {}
   return result;
 }

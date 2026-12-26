@@ -26,6 +26,7 @@ import {
   toolResponseIndicatesFailure,
   valueEpisodeFromResponse,
 } from "./hook-core.mjs";
+import { tokenStep } from "./client-token-store.mjs";
 
 const CONTRIBUTION_TOOLS = [
   "submit_query_feedback",
@@ -171,14 +172,13 @@ export async function handlePostToolUse(input, options = {}) {
       env,
     );
     const id = reportIdFromToolResponse(name, toolArguments(input), toolResponse(input));
-    if (id) {
-      clientTimeObserveReport({ ...input, tool_name: name }, {
-        host: "claude_code",
-        env,
-        id,
-        closed: observation.closed,
-      });
-    }
+    const recorded = id && clientTimeObserveReport({ ...input, tool_name: name }, {
+      host: "claude_code",
+      env,
+      id,
+      closed: observation.closed,
+    });
+    await tokenStep(input, { env, id, recorded });
     if (responseRequestsRemembranceFollowup(toolResponse(input))) {
       return {
         recorded: true,
