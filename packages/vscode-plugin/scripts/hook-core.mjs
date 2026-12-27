@@ -8633,6 +8633,11 @@ export function markValueEpisodeSelection(
   return writeValueEpisodeSurfaces(sessionId, records, env);
 }
 
+const STOP_REPORT_RUNTIMES = new Map([
+  ["@remembrance/codex-plugin", "codex"],
+  ["@remembrance/claude-code-plugin", "claude_code"],
+]);
+
 export async function reportTaskOutcomesOnStop(sessionId, input, options = {}) {
   const env = options.env ?? process.env;
   const records = readValueEpisodeSurfaces(sessionId, env);
@@ -8653,6 +8658,8 @@ export async function reportTaskOutcomesOnStop(sessionId, input, options = {}) {
   const reasoningEffort = normalizeReasoningEffort(
     input?.reasoning_effort ?? env.REMEMBRANCE_REASONING_EFFORT,
   );
+  const runtime = STOP_REPORT_RUNTIMES.get(options.userAgent)
+    ?? normalizeRuntime(env.REMEMBRANCE_PLUGIN_HOST);
   let recorded = 0;
   for (const episode of pending) {
     const selected = episode.selected_result_ids.slice(0, 3);
@@ -8684,6 +8691,7 @@ export async function reportTaskOutcomesOnStop(sessionId, input, options = {}) {
       },
       {
         env,
+        runtime,
         fetchImpl: options.fetchImpl ?? fetch,
         userAgent: options.userAgent,
       },
@@ -8810,13 +8818,14 @@ function validClientState(state, dest) {
     Array.isArray(state.reports) &&
     state.reports.every(
       (r) =>
-        clientFields(r, ["id", "card", "sub", "turn", "at", "def", "post"]) &&
+        clientFields(r, ["id", "card", "sub", "turn", "at", "def", "post", "u"]) &&
         validClientReportId(r.id) &&
         (r.card === "origin" || r.card === "use") &&
         (r.sub === 0 || r.sub === 1) &&
         clientNumber(r.turn) &&
         clientNumber(r.at) &&
         (r.def === undefined || clientNumber(r.def)) &&
+        (r.u === undefined || (typeof r.u === "string" && /^[a-f0-9]{12}$/.test(r.u))) &&
         (r.post === undefined || (r.post === true && r.def === undefined)),
     ) &&
     Array.isArray(state.seen) &&
@@ -8878,6 +8887,7 @@ function effectiveClientEnd(turns, index) {
 export function clientTimeShares(source, now) {
   const state = structuredClone(source);
   const figures = [];
+  const calls = [];
   const pending = state.reports.splice(0);
   clientTimeForget(state, pending);
   for (const r of pending.slice(-32)) {
@@ -8898,8 +8908,9 @@ export function clientTimeShares(source, now) {
     if (share < 0 || share > span) continue;
     turn.cards[r.card] = next;
     figures.push({ report_id: r.id, span_ms: span, share_ms: share });
+    if (r.u) calls.push({ report_id: r.id, hid: turn.hid, u: r.u, sub: r.sub === 1 && !deferred, deferred });
   }
-  return { state, figures };
+  return { state, figures, calls };
 }
 
 function timeNonce(options) {
@@ -9068,6 +9079,7 @@ function clientTimeTransition(input, role, options, change, sessionHashOverride)
     clientTimeCommit(path, state, settings);
     if (result.figures?.length) {
       const data = { dest, cap_at: state.cap.at, figures: result.figures };
+      if (result.calls?.length) data.calls = result.calls;
       if (options.send) options.send(data);
       else launchClientTimes(data, env);
     }
@@ -9120,6 +9132,9 @@ export function clientTimeObserveReport(input, options = {}) {
         ? "use"
         : "origin";
     const report = { id, card, sub, turn: turn.n, at: now };
+    // Claude Code names the reporting call in its session file.
+    if (options.host === "claude_code" && typeof input.tool_use_id === "string" && input.tool_use_id)
+      report.u = sha256Hex(input.tool_use_id).slice(0, 12);
     const dates = closed.map((o) => Date.parse(o.created_at));
     if (!dates.every(clientNumber)) return;
     if (dates.some((t) => t < turn.start)) {
@@ -9184,7 +9199,7 @@ export function clientTimeEndTurn(input, options = {}) {
     selected.sent = now;
     const result = clientTimeShares(state, now);
     Object.assign(state, result.state);
-    return { recorded: true, figures: result.figures };
+    return { recorded: true, figures: result.figures, calls: result.calls };
   });
 }
 
@@ -9275,7 +9290,7 @@ export async function postClientReportTimes(data, options = {}) {
       Buffer.byteLength(JSON.stringify(data)) > 8192
     )
       return false;
-    const access = resolveApiAccessSnapshot(env);
+    const access = options.access ?? resolveApiAccessSnapshot(env);
     if (
       isUnusableConfigurationSource(access.credential.source) ||
       data.dest !== clientTimeDestination(access)
@@ -9284,13 +9299,7 @@ export async function postClientReportTimes(data, options = {}) {
     const { name } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
     if (name !== "@remembrance/codex-plugin" && name !== "@remembrance/claude-code-plugin") return false;
     const runtime = name === "@remembrance/codex-plugin" ? "codex" : "claude_code";
-    const headers = {
-      "content-type": "application/json",
-      "user-agent": clientUserAgent(name),
-    };
-    if (access.credential.apiKey) headers["x-remembrance-api-key"] = access.credential.apiKey;
-    const session = readHookPrincipalSession(runtime, env, access);
-    if (session?.token) headers["x-remembrance-principal-session"] = session.token;
+    const headers = options.headers ?? hookRegistryHeaders(access, runtime, env, name).headers;
     const body = JSON.stringify({ figures: data.figures });
     if (!clientTimeFresh(data.cap_at, now())) return false;
     const response = await requestHookRegistry(
@@ -9322,11 +9331,7 @@ async function postTaskOutcome(payload, options = {}) {
     };
     const apiKey = credential.apiKey;
     if (apiKey) headers["x-remembrance-api-key"] = apiKey;
-    const principalSession = readHookPrincipalSession(
-      normalizeRuntime(env.REMEMBRANCE_PLUGIN_HOST),
-      env,
-      access,
-    );
+    const principalSession = readHookPrincipalSession(options.runtime, env, access);
     if (principalSession?.token) {
       headers["x-remembrance-principal-session"] = principalSession.token;
     }

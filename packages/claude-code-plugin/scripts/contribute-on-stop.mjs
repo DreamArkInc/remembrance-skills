@@ -70,7 +70,6 @@ import {
   resolveApiCredential,
   transferSubagentObligations,
 } from "./hook-core.mjs";
-import { clientTokensSupported, tokenStep } from "./client-token-store.mjs";
 
 const MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024;
 // Claude Code names MCP tools mcp__<server>__<tool>; VS Code names them
@@ -317,19 +316,18 @@ async function finishTurn(input, options, entry) {
   const result = await decideStopHook(input, options);
   try {
     const env = options.env ?? process.env;
-    const collect = clientTokensSupported && input?.hook_event_name === "Stop";
-    let dispatched;
     clientTimeEndTurn(input, {
       entry,
       env,
       host: "claude_code",
       allow: result.allow,
-      send: collect ? data => {
-        launchClientTimes(data, env);
-        dispatched = data;
-      } : undefined,
+      // The program that sends the times reads the session file for the tokens.
+      send: ({ calls, ...times }) => {
+        const data = { ...times, calls, path: input.transcript_path };
+        const whole = calls && input.hook_event_name === "Stop" && Buffer.byteLength(JSON.stringify(data)) <= 8192;
+        launchClientTimes(whole ? data : times, env);
+      },
     });
-    if (collect) await tokenStep(input, { env, dispatched });
   } catch {}
   return result;
 }

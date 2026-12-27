@@ -1,377 +1,349 @@
+// Counts the tokens of reported work from Claude Code's own session records: the user's request up to the reporting
+// call, with the responses that its helper agents had finished by then. It uses times, ids, kinds and token numbers
+// only. Whatever it cannot place without doubt gets no figure.
 import { createHash } from "node:crypto";
-import {
-  closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync,
-} from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 
-const shared = ["user", "attachment", "api-request-shape", "api-request-blob", "api-request", "assistant"];
-const childKinds = new Set(shared);
+const MAX_BYTES = 64 * 1024 * 1024;
+const CHUNK = 1024 * 1024;
+const linkedKinds = new Set(["user", "assistant", "attachment"]);
+const linkedSystem = new Set(["stop_hook_summary", "turn_duration", "subagent_file_changes"]);
+const plainKinds = new Set(["api-request-shape", "api-request-blob", "api-request", "queue-operation", "atis-latch",
+  "last-prompt", "tools-used", "cost-state", "data-flow-incomplete"]);
+const helperCall = /^(Agent|Task)$/;
 const historyMarker = /derived|incomplete|compact|collapse|truncat|retry|retried|retries|copy|copied|copies|fork/i;
-const forbidden = ["message", "usage", "requestRef", "sourceToolAssistantUUID", "promptId"];
-const mainKinds = new Set([...shared, "queue-operation", "atis-latch", "last-prompt", "tools-used", "cost-state", "system"]);
+const foreign = ["uuid", "parentUuid", "message", "usage", "requestRef", "sourceToolAssistantUUID", "promptId"];
 const digest = (id, width) => createHash("sha256").update(id).digest("hex").slice(0, width);
-const id = value => typeof value === "string" && value.length > 0;
-const invalid = Symbol();
-const pending = Symbol();
+const text = value => typeof value === "string" && value.length > 0;
+const isId = value => typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 
 function requireValue(ok) {
-  if (!ok) throw invalid;
+  if (!ok) throw new RangeError();
 }
 
 function units(usage) {
   const thinking = usage?.output_tokens_details?.thinking_tokens;
   const fields = [usage?.input_tokens, usage?.cache_creation_input_tokens, usage?.cache_read_input_tokens,
-    usage?.output_tokens, thinking];
-  if (!fields.every(n => Number.isSafeInteger(n) && n >= 0) || thinking > usage.output_tokens ||
+    usage?.output_tokens];
+  if (![...fields, thinking].every(n => Number.isSafeInteger(n) && n >= 0) || thinking > usage.output_tokens ||
       (usage.iterations !== undefined && (!Array.isArray(usage.iterations) || usage.iterations.length > 1))) return null;
-  return fields;
+  return fields.reduce((a, b) => a + b);
 }
 
-function toolDigest(value) {
-  // Lone surrogates would silently become replacement characters when encoded as UTF-8.
-  requireValue(id(value) && !/[\uD800-\uDFFF]/u.test(value));
-  return digest(value, 64);
+// The helper that a notice names, the call that gave it the work, and whether it finished. Its own words follow in the same
+// text, so only the first lines count. A helper that failed or was stopped has no finished work to show.
+const noticeLines = new RegExp("^<task-notification>\\s*<task-id>([A-Za-z0-9_-]{1,64})</task-id>(?:\\s*<tool-use-id>([^<\\s]+)" +
+  "</tool-use-id>)?(?:\\s*<output-file>[^<]*</output-file>)?(?:\\s*<status>([^<]*)</status>)?");
+function readNotice(origin, content) {
+  if (origin?.kind === "peer")
+    return { id: isId(origin.senderTaskId) ? origin.senderTaskId : null, finished: Boolean(origin.handback) };
+  if (origin?.kind !== "task-notification") return { id: null, finished: false };
+  const [, id = null, call, status] = typeof content === "string" && content.indexOf("<task-notification>", 1) < 0 &&
+    noticeLines.exec(content) || [];
+  return { id, call, finished: !["failed", "killed", "stopped"].includes(status) };
 }
 
-// Discard everything except links, structural markers and usage at the line boundary.
-function record(row, agent) {
-  const linked = row.type === "system" && (row.subtype === "turn_duration" || row.subtype === "subagent_file_changes");
-  if (agent ? row.type === "data-flow-records" : linked || !mainKinds.has(row.type)) {
-    requireValue(agent ? row.agentId === agent : !Object.hasOwn(row, "agentId"));
-    requireValue(!forbidden.some(key => Object.hasOwn(row, key)) && !Object.hasOwn(row.toolUseResult ?? {}, "agentId"));
-    if (linked) {
-      requireValue(id(row.uuid) && id(row.parentUuid));
-      return { type: row.type, uuid: row.uuid, parent: row.parentUuid };
-    }
-    requireValue(typeof row.type === "string" && row.type.trim() && !historyMarker.test(row.type));
-    requireValue(!Object.hasOwn(row, "uuid") && !Object.hasOwn(row, "parentUuid"));
-    return { type: row.type };
+// Keep links, times, ids and token numbers of one row, and mark a row that the count cannot rely on.
+function record(row, agent, hid) {
+  const linked = linkedKinds.has(row.type) || (row.type === "system" && linkedSystem.has(row.subtype));
+  const item = { at: Date.parse(row.timestamp), bad: agent ? row.agentId !== agent : Object.hasOwn(row, "agentId") };
+  if (!linked) {
+    if (!plainKinds.has(row.type)) item.bad ||= row.type === "system" || !text(row.type) || !row.type.trim() ||
+      historyMarker.test(row.type) || foreign.some(key => Object.hasOwn(row, key));
+    if (row.type === "api-request") item.request = row.id ?? null;
+    return item;
   }
-  requireValue((agent ? childKinds : mainKinds).has(row.type));
-  if (agent) requireValue(row.agentId === agent && row.toolUseResult?.agentId === undefined);
-  if (row.type === "system") requireValue(row.subtype === "stop_hook_summary");
-  const result = { type: row.type, uuid: row.uuid, parent: row.parentUuid };
+  item.uuid = row.uuid;
+  item.parent = row.parentUuid;
+  item.bad ||= !text(row.uuid);
+  const content = row.message?.content;
   if (row.type === "user") {
-    if (id(row.promptId)) result.hid = digest(row.promptId, 32);
-    if (Array.isArray(row.message?.content)) {
-      for (const block of row.message.content) {
-        if (block?.type !== "tool_result") continue;
-        (result.results ??= []).push(toolDigest(block.tool_use_id));
+    if (text(row.promptId)) item.hid = hid(row.promptId);
+    const results = Array.isArray(content) ? content.filter(block => block?.type === "tool_result") : [];
+    if (results.length) {
+      item.results = results.map(block => block.tool_use_id);
+      item.issuer = row.sourceToolAssistantUUID;
+      const answer = row.toolUseResult;
+      if (answer && typeof answer === "object") {
+        item.agent = answer.agentId ?? answer.resumedAgentId ?? null;
+        if (item.agent) item.notice = { id: item.agent, call: item.results[0], finished: answer.status === "completed" };
       }
-      if (result.results) result.launch = row.sourceToolAssistantUUID;
+      item.order = agent && item.hid && content.some(block => block?.type === "text");
+    } else if (item.hid && !row.turnCompanion && (!row.isMeta || row.origin?.kind)) {
+      const kind = row.origin?.kind;
+      item.work = kind === undefined || kind === "human" ? "user" : "notice";
+      if (item.work === "notice") item.notice = readNotice(row.origin, content);
     }
-    const child = row.toolUseResult?.agentId;
-    if (child !== undefined) {
-      requireValue(id(child) && /^[A-Za-z0-9_-]{1,64}$/.test(child));
-      result.child = child;
-      result.complete = row.toolUseResult.status === "completed";
-      requireValue(result.results?.length === 1 && id(result.launch));
-    }
-  } else if (row.type === "api-request") {
-    requireValue(id(row.id));
-    result.request = row.id;
+  } else if (row.type === "attachment") {
+    if (row.attachment?.type === "queued_command") item.notice = readNotice(row.attachment.origin, row.attachment.prompt);
   } else if (row.type === "assistant") {
-    const message = row.message;
-    requireValue(id(message?.id) && Array.isArray(message.content));
-    result.message = message.id;
-    result.ref = row.requestRef;
-    result.stop = message.stop_reason;
-    result.units = units(message.usage);
-    result.calls = [];
-    for (const [i, block] of message.content.entries()) {
-      if (block.type === "tool_use") {
-        const key = toolDigest(block.id);
-        result.calls.push({ key, u: key.slice(0, 12), last: i === message.content.length - 1 });
-      }
-    }
+    item.message = row.message?.id;
+    item.ref = row.requestRef;
+    item.units = row.message?.stop_reason ? units(row.message.usage) : null;
+    item.stop = row.message?.stop_reason;
+    item.calls = Array.isArray(content) ? content.filter(block => block?.type === "tool_use") : [];
+    item.calls = item.calls.map(({ id, name }) => ({ id, name }));
+    // The files do not show which helpers a workflow or another helper sends. From such a call on nothing is certain.
+    item.bad ||= !Number.isFinite(item.at) || !item.calls.every(call => text(call.id)) ||
+      item.calls.some(({ name }) => name === "Workflow" || (agent && helperCall.test(name)));
   }
-  return result;
+  return item;
 }
 
-function sameFile(a, b) {
-  return b.isFile() && b.nlink === 1 && a.dev === b.dev && a.ino === b.ino &&
-    a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
-}
-
-function readRecords(path, agent, earliest, check) {
-  const before = lstatSync(path);
-  check();
-  requireValue(sameFile(before, before));
-  const file = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  const records = [];
-  try {
-    check();
-    requireValue(sameFile(before, fstatSync(file)));
-    check();
-    const buffer = Buffer.allocUnsafe(65536);
-    const decoder = new TextDecoder("utf-8", { fatal: true });
-    let at = before.size, partial = true, found = false;
-    let fragments = [], length = 0;
-    function accept(line) {
-      const row = JSON.parse(decoder.decode(line));
-      check();
-      if (found && row.type === "user" && id(row.promptId) && digest(row.promptId, 32) !== earliest) return true;
-      const item = record(row, agent);
-      if (!agent && item.hid === earliest) found = true;
-      records.push(item);
-      // A copied prompt can have a new null parent. Only a different prompt ends the scan.
-      return false;
-    }
-    read: while (at > 0) {
-      const size = Math.min(at, buffer.length);
-      at -= size;
-      requireValue(readSync(file, buffer, 0, size, at) === size);
-      check();
-      let end = size;
-      while (end > 0) {
-        const lf = buffer.lastIndexOf(10, end - 1);
-        if (lf < 0) break;
-        if (partial) {
-          if (agent && (at + lf + 1 !== before.size)) throw pending;
-          partial = false;
-        } else {
-          const last = buffer.subarray(lf + 1, end);
-          check(length + last.length);
-          if (accept(fragments.length ? Buffer.concat([last, ...fragments.reverse()]) : last)) break read;
-          fragments = [];
-          length = 0;
-        }
-        end = lf;
-      }
-      if (!partial) {
-        length += end;
-        check(length);
-        fragments.push(Buffer.from(buffer.subarray(0, end)));
-      }
-      if (!at && !partial) accept(Buffer.concat(fragments.reverse()));
-    }
-    requireValue(sameFile(before, fstatSync(file)));
-    check();
-    requireValue(sameFile(before, lstatSync(path)));
-    check();
-    if (partial || (!agent && !found)) throw pending;
-  } finally {
-    closeSync(file);
-  }
-  check();
-  records.reverse();
-  if (!agent) records.splice(0, records.findIndex(r => r.hid === earliest));
-  return records;
-}
-
-function chain(rows, responses, mainPrompts) {
-  const nodes = new Map();
-  const calls = new Map();
-  const unmatched = new Map();
-  const seen = new Set();
-  let previous, turn, active, resumes;
-  for (const [index, row] of rows.entries()) {
-    row.index = index;
-    requireValue(!index || row.parent !== null);
-    if (mainPrompts && seen.size && row.type === "user" && !row.results) {
-      // Once a child has responded, a plain user row can start work for a later prompt.
-      requireValue(mainPrompts.has(row.hid));
-      (resumes ??= new Set()).add(row.hid);
-    }
-    if (row.hid && row.hid !== turn) {
-      requireValue(!unmatched.size);
-      turn = row.hid;
+// Divide a file into spells of work: a turn in the main file, a task or a resumption in a helper's file.
+// Claude Code writes the prompt of the moment into a helper's results, so only a prompt opens a spell there. A helper that
+// starts as a copy of the session has its order beside the result of the call that sent it, and no rows for its requests.
+function divide(rows, agent) {
+  const messages = new Map(), open = new Map();
+  const file = { rows, spells: [], calls: new Map(), orders: [], finishes: [], messages, strays: [] };
+  let previous, spell, active;
+  rows.forEach((row, index) => {
+    const copy = !spell && row.order;
+    if (agent ? row.work || copy : row.hid && row.hid !== spell?.hid) {
+      open.clear();
       active = undefined;
+      spell = { hid: row.hid, at: row.at, from: spell || !agent || copy ? index + 1 : 0, copy: copy || spell?.copy, openers: [],
+        messages: [], requests: new Map() };
+      file.spells.push(spell);
     }
-    if (row.type === "user" || row.message || row.parent !== undefined) {
-      requireValue(id(row.uuid) && !nodes.has(row.uuid));
-      if (row.results) {
-        // Even a straight link needs a match. Only the actual issuer can replace the predecessor.
-        for (const key of row.results) {
-          const issuer = unmatched.get(key);
-          requireValue(issuer && (row.launch === undefined || row.launch === issuer.uuid));
-          requireValue(row.parent === previous.uuid || row.parent === issuer.uuid);
-          unmatched.delete(key);
-        }
-      } else if (previous) requireValue(row.parent === previous.uuid);
-      previous = row;
-      nodes.set(row.uuid, row);
+    if (row.request !== undefined) {
+      row.bad ||= spell?.requests.has(row.request);
+      spell?.requests.set(row.request, index);
     }
-    if (row.message) {
-      if (row.message !== active) {
-        requireValue(!unmatched.size && !seen.has(row.message));
-        active = row.message;
-        seen.add(active);
+    if (row.uuid === undefined) return;
+    if (row.notice?.finished) file.finishes.push({ ...row.notice, at: row.at, index });
+    if (row.results) {
+      const at = open.get(row.results[0])?.at;
+      // Parallel results can hang on the row before them or on the call that they answer.
+      for (const id of row.results) {
+        const call = open.get(id);
+        row.bad ||= !call || (row.issuer !== undefined && row.issuer !== call.uuid) ||
+          (row.parent !== previous.uuid && row.parent !== call.uuid);
+        // An agent that runs outside this session leaves no file here.
+        row.bad ||= helperCall.test(call?.name) && row.agent !== undefined && !isId(row.agent);
+        open.delete(id);
       }
-      const prior = responses.get(row.message);
-      if (prior) requireValue(row.stop && prior.stop && row.units && prior.units &&
-        prior.ref === row.ref && row.units.every((n, i) => n === prior.units[i]));
-      else responses.set(row.message, row);
-      for (const call of row.calls) {
-        requireValue(!calls.has(call.u));
-        calls.set(call.u, { row, last: call.last });
-        unmatched.set(call.key, row);
-      }
+      if (row.agent) file.orders.push({ agent: row.agent, calls: row.results, hid: spell?.hid, at, index });
+    } else row.bad ||= previous !== undefined && row.parent !== previous.uuid;
+    previous = row;
+    if (row.work) spell.openers.push(row);
+    if (row.message === undefined) return;
+    let message = messages.get(row.message);
+    if (!message) {
+      row.bad ||= open.size > 0 || !spell;
+      message = { id: row.message, ref: row.ref, stop: row.stop, units: row.units, first: index, final: row.stop === "end_turn" };
+      messages.set(row.message, message);
+      (spell?.messages ?? file.strays).push(message);
+    } else row.bad ||= active !== message || message.units !== row.units;
+    active = message;
+    message.last = index;
+    message.at = row.at;
+    for (const { id, name } of row.calls) {
+      const u = digest(id, 12);
+      // An id that comes twice names no call.
+      file.calls.set(u, file.calls.has(u) ? null : { u, at: row.at, message, spell });
+      open.set(id, { uuid: row.uuid, name, at: row.at });
+      // A terminal's helper ends with this call and writes no answer after it.
+      message.final ||= name === "SubagentHandback";
+      if (spell) spell.call ??= u;
     }
-  }
-  if (unmatched.size) throw pending;
-  return { rows, nodes, calls, resumes };
+  });
+  return file;
 }
 
-function inventory(rows, all, until, check) {
-  const requests = new Set();
-  const responses = new Map();
-  let last;
-  for (const row of rows) {
+function session(path, check) {
+  const ids = new Map();
+  const hid = id => ids.get(id) ?? ids.set(id, digest(id, 32)).get(id);
+  let budget = MAX_BYTES;
+
+  // The next turn may already be writing: read as far as the file goes now. A shorter or replaced file is refused.
+  function load(name, agent) {
     check();
-    if (row.request) {
-      requireValue(!requests.has(row.request));
-      requests.add(row.request);
-    }
-    if (!row.message) continue;
-    requireValue(row.stop && row.units && requests.has(row.ref));
-    const other = responses.get(row.ref);
-    requireValue(!other || other === row.message);
-    responses.set(row.ref, row.message);
-    last = row;
-    if (row.index <= until) all.set(row.message, row.units);
-  }
-  if (responses.size < requests.size) throw pending;
-  return last;
-}
-
-function witness(file, anchor, hid) {
-  if (!anchor) throw pending;
-  requireValue(anchor.last);
-  const call = anchor.row;
-  for (let i = call.index + 1; i < file.rows.length; i++) {
-    const row = file.rows[i];
-    if (row.hid && row.hid !== hid) throw invalid;
-    if (!row.message) continue;
-    requireValue(row.message !== call.message && row.stop);
-    return row;
-  }
-  throw pending;
-}
-
-function windows(path, waits, check) {
-  const earliest = waits.reduce((a, b) => a.start <= b.start ? a : b);
-  const responses = new Map();
-  const main = chain(readRecords(path, null, earliest.hid, check), responses);
-  const dir = join(dirname(path), basename(path, ".jsonl"));
-  const subdir = join(dir, "subagents");
-  const children = new Map();
-  const launches = new Map();
-  const mainPrompts = new Set();
-  for (const row of main.rows) {
-    if (row.hid) mainPrompts.add(row.hid);
-    if (!row.child) continue;
-    const launch = main.nodes.get(row.launch);
-    requireValue(row.complete && launch?.calls?.length && launch.index < row.index &&
-      !children.has(row.child) && !launches.has(launch.message));
-    launches.set(launch.message, row);
-    children.set(row.child, { row, launch });
-  }
-  let names = [];
-  const folder = lstatSync(dir, { throwIfNoEntry: false });
-  check();
-  if (folder) {
-    requireValue(folder.isDirectory());
-    const subfolder = lstatSync(subdir, { throwIfNoEntry: false });
-    check();
-    if (subfolder) {
-      requireValue(subfolder.isDirectory());
-      names = readdirSync(subdir);
-      check();
-    }
-  }
-  for (const name of names) {
-    if (!name.startsWith("agent-") || !name.endsWith(".jsonl") || children.has(name.slice(6, -6))) continue;
-    const info = lstatSync(join(subdir, name));
-    check();
-    requireValue(info.isFile() && info.mtimeMs < earliest.start);
-  }
-  for (const [key, child] of children) {
-    const file = join(subdir, "agent-" + key + ".jsonl");
-    child.file = chain(readRecords(file, key, null, check), responses, mainPrompts);
-    const root = child.file.rows.find(r => r.type === "user");
-    requireValue(root?.parent === null && root.hid);
-    child.hid = root.hid;
-  }
-  return { main, children, launches };
-}
-
-function measure({ main, children, launches }, wait, check) {
-  const begin = main.rows.findIndex(row => row.hid === wait.hid);
-  if (begin < 0) throw pending;
-  const next = main.rows.findIndex((r, i) => i > begin && r.hid && r.hid !== wait.hid);
-  requireValue(!main.rows.some((r, i) => next >= 0 && i > next && r.hid === wait.hid));
-  const turn = main.rows.slice(begin, next < 0 ? undefined : next);
-  const first = turn.find(r => r.calls?.length);
-  if (!first) throw pending;
-  const totals = new Map();
-  let limit, close, target;
-  if (wait.deferred) {
-    if (next < 0) throw pending;
-    close = limit = next - 1;
-  } else {
-    requireValue(wait.u);
-    const matches = Array.from(children.values()).filter(child => child.file.calls.has(wait.u));
-    const mainCall = main.calls.get(wait.u);
-    if (!mainCall && !matches.length) throw pending;
-    requireValue(wait.sub ? !mainCall && matches.length === 1 : mainCall && !matches.length);
-    target = matches[0];
-    const anchor = target ? { row: target.launch, last: target.launch.calls.at(-1).last } : mainCall;
-    requireValue(anchor.row.index >= begin && (next < 0 || anchor.row.index < next));
-    requireValue(target || !launches.has(anchor.row.message));
-    if (target) requireValue(target.launch.calls.length === 1);
-    close = witness(main, anchor, wait.hid).index;
-    limit = anchor.row.index;
-  }
-  const last = inventory(main.rows.slice(begin, close + 1), totals, limit, check);
-  if (wait.deferred) requireValue(last?.stop === "end_turn");
-  for (const child of children.values()) {
-    // A cross-turn resume also affects the new turn, even though the launch falls outside it.
-    if (child.file.resumes?.has(wait.hid))
-      requireValue(child.launch.index >= begin && (next < 0 || child.launch.index < next));
-    if (child !== target && child.launch.index >= begin && child.launch.index < limit)
-      requireValue(child.row.index < limit);
-    if (child !== target && (child.row.index < begin || child.row.index >= limit)) continue;
-    requireValue(!child.file.resumes && child.hid === wait.hid && child.launch.index >= begin);
-    let end = Infinity;
-    if (child === target) {
-      const call = child.file.calls.get(wait.u);
-      witness(child.file, call, wait.hid);
-      end = call.row.index;
-    }
-    const final = inventory(child.file.rows, totals, end, check);
-    if (final?.stop !== "end_turn" && !(final?.stop === "tool_use" && final.calls.at(-1)?.last)) throw pending;
-  }
-  let total = 0;
-  for (const [input, write, read, output] of totals.values()) total += input + write + read + output;
-  requireValue(Number.isSafeInteger(total) && total > 0 && total <= 1_000_000_000);
-  check();
-  return { total_tokens: total, u: first.calls[0].u };
-}
-
-export function readWindowTokens(path, waits, deadline, dropped = new Set(), pause) {
-  const figures = waits.map(() => null);
-  if (!waits.length) return figures;
-  // Reserve time for the synchronous copy, decode and parse of a complete line.
-  const check = (bytes = 0) => {
-    if (performance.now() + bytes / 524288 >= deadline) {
-      pause?.("read-deadline");
-      throw pending;
-    }
-  };
-  try {
-    check();
-    const files = windows(path, waits, check);
-    for (const [i, wait] of waits.entries()) {
-      try {
+    const file = openSync(name, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    let data;
+    try {
+      const before = fstatSync(file);
+      requireValue(before.isFile() && before.size <= budget);
+      budget -= before.size;
+      data = Buffer.allocUnsafe(before.size);
+      for (let at = 0; at < data.length;) {
+        const size = readSync(file, data, at, Math.min(CHUNK, data.length - at), at);
+        requireValue(size > 0);
+        at += size;
         check();
-        figures[i] = measure(files, wait, check);
-      } catch (error) {
-        if (error === invalid) dropped.add(i);
+      }
+      const after = lstatSync(name);
+      requireValue(after.ino === before.ino && after.size >= before.size);
+    } finally {
+      closeSync(file);
+    }
+    const rows = [];
+    let start = 0;
+    for (let end; (end = data.indexOf(10, start)) >= 0; start = end + 1) {
+      check(end - start);
+      let row;
+      try { row = JSON.parse(data.toString("utf8", start, end)); } catch {}
+      rows.push(row && typeof row === "object" ? record(row, agent, hid) : { bad: true });
+    }
+    requireValue(!agent || start === data.length);
+    return divide(rows, agent);
+  }
+
+  const main = load(path);
+  const turns = new Map();
+  for (const turn of main.spells) turns.set(turn.hid, turns.has(turn.hid) ? null : turn);
+
+  const helpers = new Map();
+  function folder(name) {
+    const present = lstatSync(name, { throwIfNoEntry: false });
+    requireValue(!present || present.isDirectory());
+    return present;
+  }
+  // A link could lead out of the session.
+  function list(parent) {
+    for (const entry of folder(parent) ? readdirSync(parent, { withFileTypes: true }) : []) {
+      check();
+      requireValue(!entry.isSymbolicLink());
+      const name = join(parent, entry.name), id = /^agent-(.+)\.jsonl$/.exec(entry.name)?.[1];
+      if (entry.isDirectory()) list(name);
+      else if (id) {
+        requireValue(!helpers.has(id));
+        helpers.set(id, { id, name, changed: lstatSync(name).mtimeMs });
       }
     }
-  } catch (error) {
-    if (error === invalid || error instanceof SyntaxError) waits.forEach((_, i) => dropped.add(i));
   }
-  return figures;
+  const own = join(dirname(path), basename(path, ".jsonl"));
+  if (folder(own)) list(join(own, "subagents"));
+  const open = helper => helper.file ??= load(helper.name, helper.id);
+
+  // The turn in which the user asked. A notice belongs to the request that gave its helper work, if that is one request.
+  const roots = new Map();
+  const askers = orders => new Set(orders.map(one => rootOf(one.hid)));
+  const only = found => found.size === 1 ? [...found][0] : null;
+  function rootOf(id) {
+    if (!roots.has(id)) {
+      roots.set(id, null);
+      const turn = turns.get(id);
+      roots.set(id, only(new Set((turn?.openers ?? []).map(({ work, notice }) => work === "user" ? id :
+        only(askers(main.orders.filter(one => one.agent === notice.id && one.index < turn.from)))))));
+    }
+    return roots.get(id);
+  }
+
+  const sound = (file, from, to) => requireValue(!file.rows.slice(from, to + 1).some(row => row.bad));
+  // Every request up to that row has one finished response, and the other way round.
+  function complete(spell, to) {
+    const answered = new Set(), unasked = spell.copy && !spell.requests.size;
+    for (const { first, ref, units } of spell.messages) {
+      if (first > to) break;
+      requireValue(units !== null && (unasked || spell.requests.has(ref)) && !answered.has(ref));
+      answered.add(ref);
+    }
+    for (const [ref, index] of spell.requests) requireValue(index > to || answered.has(ref));
+  }
+
+  return wait => {
+    const turn = turns.get(wait.hid), root = rootOf(wait.hid);
+    requireValue(root);
+    const begin = turns.get(root);
+    // Two seconds cover a file system with coarse times.
+    const recent = helper => helper.changed + 2000 >= begin.at;
+    let at, limit, to, own, reporter;
+    if (wait.sub) {
+      const found = [...helpers.values()].filter(one => recent(one) && open(one).calls.has(wait.u));
+      requireValue(found.length === 1);
+      [reporter] = found;
+      const call = reporter.file.calls.get(wait.u);
+      requireValue(call);
+      ({ at, message: own } = call);
+    } else if (wait.deferred) {
+      limit = turn.messages.at(-1);
+      requireValue(limit?.stop === "end_turn");
+      ({ at, last: to } = limit);
+    } else {
+      const call = main.calls.get(wait.u);
+      requireValue(call?.spell === turn);
+      ({ at, message: limit } = call);
+      // A later response shows that the reporting one is complete.
+      const next = turn.messages.find(message => message.first > limit.first);
+      requireValue(next);
+      to = next.last;
+    }
+
+    const counted = new Map();
+    const add = message => {
+      requireValue((counted.get(message.id) ?? message.units) === message.units);
+      counted.set(message.id, message.units);
+    };
+    const mine = main.spells.filter(one => one.from >= begin.from && rootOf(one.hid) === root);
+    for (const { messages } of mine) for (const message of messages) {
+      // The order of the file and the clock must agree.
+      const before = limit ? message.first <= limit.first : message.at <= at;
+      requireValue(message === limit || before === (message.at <= at));
+      if (!before) break;
+      add(message);
+      if (!limit) to = message.last;
+    }
+    requireValue(to !== undefined);
+    sound(main, begin.from, to);
+    for (const one of main.spells) if (one.from > begin.from && one.from <= to) requireValue(rootOf(one.hid));
+    for (const one of mine) complete(one, to);
+    const earlier = one => !(one.at >= at), orders = main.orders.filter(earlier);
+    for (const one of orders) requireValue(rootOf(one.hid) !== root || helpers.has(one.agent));
+    // A helper that had finished by then, as the main file says, must show the end of that work in its own file.
+    for (const { id, call, at: end, index } of main.finishes) {
+      if (index < begin.from || (end > at && !(index <= limit?.first))) continue;
+      const known = main.orders.filter(one => one.agent === id && one.index <= index);
+      const order = call ? known.find(one => one.calls.includes(call)) : known.at(-1);
+      requireValue(id && (order || !known.length));
+      if (!order || rootOf(order.hid) !== root) continue;
+      const last = [...open(helpers.get(id)).messages.values()].findLast(message => message.at <= end);
+      requireValue(last?.final && last.at >= order.at);
+    }
+
+    for (const helper of helpers.values()) {
+      const given = orders.filter(one => one.agent === helper.id), asked = askers(given);
+      if (!asked.has(root) && !recent(helper)) continue;
+      const { spells, strays } = open(helper), begun = spells.filter(earlier);
+      if (!given.length && spells.length && !begun.length) continue;
+      // Only the main file shows for whom a helper works, and the helper's own prompts must agree.
+      requireValue(given.length && begun.every(one => asked.has(rootOf(one.hid))));
+      requireValue(asked.has(root) || helper !== reporter);
+      if (!asked.has(root)) continue;
+      requireValue(asked.size === 1 && begun.length === given.length);
+      // A response before the order is a copy of one that the main file counts.
+      for (const one of strays) requireValue(main.messages.has(one.id));
+      for (const spell of begun) {
+        const done = spell.messages.filter(message => message === own || message.at <= at);
+        if (!done.length) continue;
+        done.forEach(add);
+        sound(helper.file, spell.from, done.at(-1).last);
+        complete(spell, done.at(-1).last);
+      }
+    }
+    check();
+    const total = [...counted.values()].reduce((a, b) => a + b, 0);
+    const u = mine.find(one => one.call)?.call;
+    // The first call is the key of the request, so it must name one request alone.
+    requireValue(main.calls.get(u) && Number.isSafeInteger(total) && total > 0 && total <= 1_000_000_000);
+    return { total_tokens: total, u };
+  };
+}
+
+/**
+ * One figure or null for each wait: { hid, u, sub, deferred } names the turn, the reporting call, whether a helper made
+ * it, and whether the report is about that whole turn. `deadline` is a performance.now() time.
+ */
+export function readWindowTokens(path, waits, deadline) {
+  // Reserve time to parse a line of that length: nothing can interrupt it.
+  const check = (bytes = 0) => requireValue(performance.now() + bytes / 524288 < deadline);
+  try {
+    const measure = session(path, check);
+    return waits.map(wait => {
+      try { return measure(wait); } catch { return null; }
+    });
+  } catch {
+    return waits.map(() => null);
+  }
 }

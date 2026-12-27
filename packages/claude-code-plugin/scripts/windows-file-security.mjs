@@ -1,3 +1,4 @@
+import { askHelper, discardHelper, hookProcess, helperAvailable } from "./windows-hook-helper.mjs";
 // Native Windows ACL prototype only. Not wired into production storage yet.
 // A snapshot is not a cache or a replacement for lstat/open/fstat identity checks.
 import { execFileSync } from "node:child_process";
@@ -19,21 +20,13 @@ const refuse = () => { throw new Error("Windows private storage protection could
 
 // Fixed script only. No caller data becomes PowerShell/C# source or argv.
 // GetSecurityInfo and GetFileInformationByHandle inspect the SAME open handle.
-const POWERSHELL = String.raw`
-$ErrorActionPreference = 'Stop'
-[Console]::Error.WriteLine('WINDOWS_ACL_PHASE:started')
-$phase='environment_read'
-try {
-  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:environment_read')
-  $line = [Environment]::GetEnvironmentVariable('REMEMBRANCE_WINDOWS_PRIVATE_PATHS','Process')
-  if ($null -eq $line -or $line.Length -gt 21848 -or $line -notmatch '\A[A-Za-z0-9+/]*={0,2}\z') { throw 'Invalid metadata' }
+const DECODE = String.raw`  if ($null -eq $line -or $line.Length -gt 21848 -or $line -notmatch '\A[A-Za-z0-9+/]*={0,2}\z') { throw 'Invalid metadata' }
   $bytes = [Convert]::FromBase64String($line)
   if ($bytes.Length -eq 0 -or $bytes.Length -gt 16384) { throw 'Invalid metadata body' }
   $request = [System.Text.UTF8Encoding]::new($false,$true).GetString($bytes) | Microsoft.PowerShell.Utility\ConvertFrom-Json
   if ($request.schema -ne 'windows-private-paths-v1' -or @($request.paths).Count -gt 32) { throw 'Invalid request' }
-  $phase='compile'
-  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:compile')
-  Add-Type -TypeDefinition @'
+`;
+const NATIVE = String.raw`-TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -139,7 +132,64 @@ public static class RemembranceAclSnapshot {
       return rows.ToArray();
     } finally { foreach (var handle in handles) handle.Dispose(); }
   }
-  public static object Page(string dir,string after,int count) {
+`;
+const INSPECT = String.raw`  $phase='inspect'
+  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:inspect')
+  $paths = @($request.paths | ForEach-Object { [string]$_.path })
+  if ($request.verb -eq 'create-private-file' -or $request.verb -eq 'create-private-directory') {
+    $phase='create'
+    [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:create')
+    if (@($request.paths).Count -ne 2) { throw 'Invalid create request' }
+    $kind = if ($request.verb -eq 'create-private-file') { 'file' } else { 'directory' }
+    $entries=@([RemembranceAclSnapshot]::Create($paths[0],$kind,$paths[1],[string]$request.expected_parent.volume_serial,[string]$request.expected_parent.file_id,[string]$request.expected_parent.acl_fingerprint))
+    $result=@{ schema='windows-private-paths-v1'; current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=$entries; created=$true; verb=$request.verb }
+  } elseif ($request.verb -eq 'inspect-directory-page') {
+    $result=@{schema='windows-private-paths-v1';current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;page=[RemembranceAclSnapshot]::Page($paths[0],[string]$request.after_name,[int]$request.page_count)}
+  } elseif ($null -eq $request.verb) {
+    $result = @{ schema='windows-private-paths-v1'; current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=@([RemembranceAclSnapshot]::Read([string[]]$paths)) }
+  } else { throw 'Invalid verb' }
+`;
+const ERROR_DETAIL = String.raw`  $failure=$_.Exception
+  for($i=0;$i -lt 8 -and $null -ne $failure.InnerException;$i++) { $failure=$failure.InnerException }
+  $win32 = if ($failure -is [System.ComponentModel.Win32Exception]) { $failure.NativeErrorCode } else { -1 }
+`;
+const ERROR_MESSAGE = String.raw`'WINDOWS_ACL_ERROR:{"phase":"'+$phase+'","type":"'+$failure.GetType().FullName+'","hresult":'+$failure.HResult+',"win32":'+$win32+'}'`;
+const LOOP = String.raw`
+$ErrorActionPreference = 'Stop'
+Microsoft.PowerShell.Utility\Add-Type ${NATIVE}}
+'@
+function Check-Request($line) {
+  $phase='environment_read'
+  try {
+${DECODE}${INSPECT}
+    return ($result | ConvertTo-Json -Depth 8 -Compress)
+  } catch {
+${ERROR_DETAIL}
+    return (${ERROR_MESSAGE})
+  }
+}
+$stdout = [Console]::OpenStandardOutput()
+while ($null -ne ($question = [Console]::ReadLine())) {
+  $number,$data = $question -split ':',2
+  if ($number -notmatch '\A[0-9]+\z') { exit 1 }
+  $reply = Check-Request $data
+  $bytes = [Text.Encoding]::UTF8.GetBytes(($number + ':' + $reply + [char]10))
+  if ($bytes.Length -gt 131072) { exit 1 }
+  $stdout.Write($bytes,0,$bytes.Length)
+  $stdout.Flush()
+  $Error.Clear()
+}
+`;
+const POWERSHELL = String.raw`
+$ErrorActionPreference = 'Stop'
+[Console]::Error.WriteLine('WINDOWS_ACL_PHASE:started')
+$phase='environment_read'
+try {
+  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:environment_read')
+  $line = [Environment]::GetEnvironmentVariable('REMEMBRANCE_WINDOWS_PRIVATE_PATHS','Process')
+${DECODE}  $phase='compile'
+  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:compile')
+  Add-Type ${NATIVE}  public static object Page(string dir,string after,int count) {
     if(count<1||count>1024||after.Length>255)throw new InvalidOperationException();
     var directory=Read(new string[]{dir,System.IO.Path.GetDirectoryName(dir)});
     foreach(var p in directory)if(p.reparse||p.kind!="directory")throw new InvalidOperationException();
@@ -157,38 +207,26 @@ public static class RemembranceAclSnapshot {
   }
 }
 '@
-  $phase='inspect'
-  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:inspect')
-  $paths = @($request.paths | ForEach-Object { [string]$_.path })
-  if ($request.verb -eq 'create-private-file' -or $request.verb -eq 'create-private-directory') {
-    $phase='create'
-    [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:create')
-    if (@($request.paths).Count -ne 2) { throw 'Invalid create request' }
-    $kind = if ($request.verb -eq 'create-private-file') { 'file' } else { 'directory' }
-    $entries=@([RemembranceAclSnapshot]::Create($paths[0],$kind,$paths[1],[string]$request.expected_parent.volume_serial,[string]$request.expected_parent.file_id,[string]$request.expected_parent.acl_fingerprint))
-    $result=@{ schema='windows-private-paths-v1'; current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=$entries; created=$true; verb=$request.verb }
-  } elseif ($request.verb -eq 'inspect-directory-page') {
-    $result=@{schema='windows-private-paths-v1';current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;page=[RemembranceAclSnapshot]::Page($paths[0],[string]$request.after_name,[int]$request.page_count)}
-  } elseif ($null -eq $request.verb) {
-    $result = @{ schema='windows-private-paths-v1'; current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=@([RemembranceAclSnapshot]::Read([string[]]$paths)) }
-  } else { throw 'Invalid verb' }
-  $outputBytes = [System.Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Depth 8 -Compress))
+${INSPECT}  $outputBytes = [System.Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Depth 8 -Compress))
   if($outputBytes.Length -gt 8388608){throw 'Output bound exceeded'}
   $stdout = [Console]::OpenStandardOutput()
   $stdout.Write($outputBytes,0,$outputBytes.Length)
   $stdout.Flush()
   exit 0
 } catch {
-  $failure=$_.Exception
-  for($i=0;$i -lt 8 -and $null -ne $failure.InnerException;$i++) { $failure=$failure.InnerException }
-  $win32 = if ($failure -is [System.ComponentModel.Win32Exception]) { $failure.NativeErrorCode } else { -1 }
-  [Console]::Error.WriteLine('WINDOWS_ACL_ERROR:{"phase":"'+$phase+'","type":"'+$failure.GetType().FullName+'","hresult":'+$failure.HResult+',"win32":'+$win32+'}')
+${ERROR_DETAIL}  [Console]::Error.WriteLine(${ERROR_MESSAGE})
   exit 1
 }
 `;
 // Fixed whitespace/comment removal keeps the literal program within CreateProcess's
 // command-line limit. No executable source is decoded, loaded or generated at runtime.
-const ENCODED_SCRIPT = Buffer.from(POWERSHELL.split("\n").filter(line => !/^\s*\/\//u.test(line)).map(line => line.trim()).filter(Boolean).join("\n"), "utf16le").toString("base64");
+const encode = source => Buffer.from(source.split("\n").filter(line => !/^\s*\/\//u.test(line)).map(line => line.trim()).filter(Boolean).join("\n"), "utf16le").toString("base64");
+
+const ENCODED_SCRIPT = encode(POWERSHELL);
+let encodedLoop;
+export function windowsCheckArguments(reuse) {
+  return ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "Text", "-EncodedCommand", reuse ? (encodedLoop ??= encode(LOOP)) : ENCODED_SCRIPT];
+}
 
 function privatePath(value) {
   if (typeof value !== "string" || value.length > 2048 || !/^[A-Za-z]:[\\/]/u.test(value) ||
@@ -216,6 +254,7 @@ function pathBatch(requests) {
   return [...entries.values()];
 }
 
+const denied = new Error("Windows access denied");
 function validateSnapshot(raw, paths) {
   if (!raw || raw.schema !== SCHEMA || !SID.test(raw.current_sid ?? "") ||
       !Array.isArray(raw.entries) || raw.entries.length !== paths.length) refuse();
@@ -231,7 +270,7 @@ function validateSnapshot(raw, paths) {
           (ace.callback !== undefined && ace.callback !== false) ||
           typeof ace.inherit_only !== "boolean" || !INTEGER.test(ace.mask ?? "") || BigInt(ace.mask) > 0xffffffffn) refuse();
       if (ace.type === "allow" && !ace.inherit_only && !trusted.has(ace.sid) &&
-          (expected.privacy === "private" ? BigInt(ace.mask) !== 0n : (BigInt(ace.mask) & INTEGRITY_RIGHTS) !== 0n)) refuse();
+          (expected.privacy === "private" ? BigInt(ace.mask) !== 0n : (BigInt(ace.mask) & INTEGRITY_RIGHTS) !== 0n)) throw denied;
     }
     const entry = Object.freeze({ path: expected.path, kind: expected.kind, privacy: expected.privacy,
       volume_serial: row.volume_serial, file_id: row.file_id, acl_fingerprint: row.acl_fingerprint });
@@ -279,10 +318,12 @@ function runWithDependencies(paths, dependencies, extras = {}, accept = () => {}
   const outputBytes = extras.verb === "inspect-directory-page" ? WINDOWS_DIRECTORY_PAGE_LIMITS.outputBytes : WINDOWS_ACL_LIMITS.outputBytes;
   const timeout = extras.verb === "inspect-directory-page" ? WINDOWS_DIRECTORY_PAGE_LIMITS.timeoutMs : WINDOWS_ACL_LIMITS.timeoutMs;
   const executable = win32.join(env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "Text", "-EncodedCommand", ENCODED_SCRIPT];
+  const reuse = hookProcess && helperAvailable && dependencies.execFile === execFileSync && extras.verb !== "inspect-directory-page";
+  const args = windowsCheckArguments(reuse);
   if (`"${executable}" ${args.join(" ")}`.length >= 32767) refuse();
   try {
-    const output = (dependencies.execFile ?? execFileSync)(
+    if (reuse) delete env[METADATA_FIELD];
+    const output = reuse ? askHelper(executable, args, env, metadata, WINDOWS_ACL_LIMITS) : (dependencies.execFile ?? execFileSync)(
       executable, args,
       { encoding: "utf8", timeout, maxBuffer: outputBytes,
         windowsHide: true, stdio: ["ignore", "pipe", "pipe"], env },
@@ -295,6 +336,7 @@ function runWithDependencies(paths, dependencies, extras = {}, accept = () => {}
     if (accepted !== undefined) return accepted;
     return Object.freeze({ protection: "windows_dacl", current_sid: raw.current_sid, entries: Object.freeze(validateSnapshot(raw, paths)) });
   } catch (error) {
+    if (reuse && error !== denied && !error?.nativeRefusal) discardHelper();
     const failure = new Error("Windows private storage protection could not be verified.");
     const stderr = String(error?.stderr ?? "");
     const markers = [...stderr.matchAll(/WINDOWS_ACL_PHASE:(started|environment_read|compile|inspect|create)/gu)];

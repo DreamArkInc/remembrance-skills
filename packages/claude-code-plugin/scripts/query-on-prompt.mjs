@@ -83,7 +83,6 @@ import {
   withoutPrivateKeySearch,
   writeHookOutputAndExit,
 } from "./hook-core.mjs";
-import { clientTokensSupported, tokenStep } from "./client-token-store.mjs";
 
 const CACHE_TTL_MS = 60_000;
 const CACHE_MAX_ENTRIES = 64;
@@ -166,9 +165,8 @@ async function timePrompt(input, options, entry) {
       (options.platform ?? process.platform) !== "win32" ||
       (options.now ?? Date.now)() - entry < 8000
     ) {
-      const recorded = clientTimeRecordPrompt(input, timing);
+      clientTimeRecordPrompt(input, timing);
       clientTimeSweep(timing);
-      await tokenStep(input, { ...timing, recorded });
     }
   }
 }
@@ -429,9 +427,7 @@ async function queryForPrompt(input, options, timing) {
     },
   });
   if (response) {
-    const capability = response.body?.token_measurement;
-    timing.cap = clientTimeCapabilityFromAnswer(capability);
-    timing.enabled = clientTokensSupported && timing.cap.on && capability.sources.includes("client_report_tokens");
+    timing.cap = clientTimeCapabilityFromAnswer(response.body?.token_measurement);
   }
   if (!response) {
     if (taskShape) recordEligibility(input, env, options);
