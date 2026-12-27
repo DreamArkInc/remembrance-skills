@@ -4977,7 +4977,7 @@ function codexHookEvents(value) {
 var CODEX_HOOKS_PENDING_APPROVAL_NOTICE = "Remembrance hooks await Codex approval: run_connection_doctor gives the command.";
 var CODEX_HOOK_TRUST_UNREADABLE_NOTICE = "Could not read Codex hook trust state; check hooks with run_connection_doctor.";
 var CODEX_MANAGED_HOOKS_ONLY_NOTICE = "Remembrance plugin hooks are off: Codex policy runs only managed hooks. Tools work.";
-function codexHooksPendingApproval(value, followupTool) {
+function codexHooksPendingApproval(value, followupTool, windows = false) {
   const approval = record(value);
   if (approval.status === "managed_hooks_disabled") {
     return {
@@ -4993,7 +4993,7 @@ function codexHooksPendingApproval(value, followupTool) {
       events,
       summary: `Codex is holding the Remembrance ${events.join(", ")} hook${events.length === 1 ? "" : "s"} until the user approves ${events.length === 1 ? "it" : "them"}.`,
       action: codexHookReviewAction(followupTool, events),
-      command: CODEX_HOOK_REVIEW_COMMAND
+      command: windows ? "codex" : CODEX_HOOK_REVIEW_COMMAND
     };
   }
   return approval.status === "unknown" || approval.status === "pending_approval" ? { status: "unknown", summary: "Could not read Codex hook trust state." } : null;
@@ -5119,7 +5119,8 @@ function buildConnectionDoctorReport(input) {
   const destinationMismatch = pluginIssues.includes("api_destination_mismatch");
   const hooksPendingApproval = codexHooksPendingApproval(
     status.hooks_pending_approval,
-    "run_connection_doctor"
+    "run_connection_doctor",
+    input.windows
   );
   checks.push(
     hooksPendingApproval?.status === "pending_approval" ? warning(
@@ -5129,7 +5130,7 @@ function buildConnectionDoctorReport(input) {
       hooksPendingApproval.action,
       pluginIssues,
       false,
-      CODEX_HOOK_REVIEW_COMMAND
+      hooksPendingApproval.command
     ) : (
       // Managed hooks that run the plugin's scripts keep it active.
       hooksPendingApproval?.status === "managed_hooks_disabled" && pluginHealth.status !== "active" ? warning(
@@ -27843,7 +27844,7 @@ var writeSecureLocalConfig = async (path, update, { maxBytes }) => {
 import { mkdir as mkdir6, writeFile as writeFile2 } from "node:fs/promises";
 import { dirname as dirname14 } from "node:path";
 import {
-  createHash as createHash10,
+  createHash as createHash11,
   createHmac,
   createPrivateKey as createPrivateKey2,
   generateKeyPairSync,
@@ -31213,7 +31214,7 @@ function inventoryRetainedKeyConsumers(env, { limits = INVENTORY_LIMITS, lanes, 
     sources[source] += 1;
     return true;
   };
-  const readFile2 = (area, path, maxBytes) => {
+  const readFile3 = (area, path, maxBytes) => {
     if (files >= limits.files) {
       leftFile(area, "bounded");
       return null;
@@ -31228,7 +31229,7 @@ function inventoryRetainedKeyConsumers(env, { limits = INVENTORY_LIMITS, lanes, 
   const ledgerRecord = (area, directory, name) => {
     let record4;
     try {
-      const text = readFile2(area, join5(directory, name), OBLIGATION_MAX_BYTES);
+      const text = readFile3(area, join5(directory, name), OBLIGATION_MAX_BYTES);
       if (text === null) return;
       record4 = JSON.parse(text);
     } catch (error) {
@@ -31327,7 +31328,7 @@ function inventoryRetainedKeyConsumers(env, { limits = INVENTORY_LIMITS, lanes, 
         const liveLock = root && LIVE_LANE_LOCK_FILES.has(entry.name);
         let value;
         try {
-          const text = readFile2(area, file, LANE_FILE_MAX_BYTES);
+          const text = readFile3(area, file, LANE_FILE_MAX_BYTES);
           if (text === null) continue;
           if (liveLock && text === "") continue;
           value = JSON.parse(text);
@@ -51428,8 +51429,8 @@ function fields(b, frame, max = 10) {
     if (out.length === max) return;
     const item = tlv(b, p, limit);
     if (!item) {
-      const lengthBytes = b[p + 1] & 127;
-      const unfinishedHeader = p + 2 > limit || b[p + 1] > 128 && lengthBytes <= 3 && p + 2 + lengthBytes > limit;
+      const lengthBytes2 = b[p + 1] & 127;
+      const unfinishedHeader = p + 2 > limit || b[p + 1] > 128 && lengthBytes2 <= 3 && p + 2 + lengthBytes2 > limit;
       return !frame.complete && unfinishedHeader ? out : void 0;
     }
     if (item.end > frame.end) return;
@@ -69746,19 +69747,29 @@ function windowsLocalRecoveryStep(path, kind, tool) {
 // src/connection-status.ts
 import {
   chmodSync as chmodSync2,
-  closeSync as closeSync9,
+  closeSync as closeSync10,
   existsSync as existsSync5,
-  lstatSync as lstatSync9,
+  lstatSync as lstatSync10,
   mkdirSync as mkdirSync4,
   renameSync as renameSync4,
   rmSync as rmSync2,
   writeFileSync as writeFileSync4
 } from "node:fs";
-import { createHash as createHash9, randomBytes as randomBytes12 } from "node:crypto";
+import { createHash as createHash10, randomBytes as randomBytes12 } from "node:crypto";
 import { homedir as homedir10 } from "node:os";
 import { join as join15 } from "node:path";
 
 // src/codex-hook-approval.ts
+import { createHash as createHash9 } from "node:crypto";
+import {
+  closeSync as closeSync8,
+  constants as constants9,
+  fstatSync as fstatSync8,
+  lstatSync as lstatSync8,
+  openSync as openSync6,
+  opendirSync as opendirSync3,
+  readSync as readSync4
+} from "node:fs";
 import { homedir as homedir8 } from "node:os";
 import { basename as basename2, dirname as dirname12, join as join13 } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70076,19 +70087,31 @@ function readCodexHookApproval(options = {}) {
       join13(root, "hooks", "hooks.json"),
       MAX_HOOKS_BYTES
     );
-    const hooks = hooksFile && expectedHooks(
-      hooksFile.toString("utf8"),
-      options.platform ?? process.platform
-    );
+    const platform6 = options.platform ?? process.platform;
+    const hooks = hooksFile && expectedHooks(hooksFile.toString("utf8"), platform6);
     const trusted = trustedHashes(
       readBounded(join13(codexHome, "config.toml"), MAX_CONFIG_BYTES)?.toString(
         "utf8"
       ) ?? ""
     );
     if (!hooks || !trusted) return unknown;
+    let content2;
+    let baseline;
     const events = [
       ...new Set(
-        hooks.filter((hook) => trusted.get(hook.key) !== hook.hash).map((hook) => hook.event)
+        hooks.filter((hook) => {
+          const approval = trusted.get(hook.key);
+          if (approval?.trusted_hash !== hook.hash) return true;
+          if (options.codexVersion?.startsWith("0.145.")) return false;
+          let approved = approval.trusted_content_hash;
+          if (!approved) {
+            if (baseline === void 0) baseline = migratedHash(codexHome);
+            approved = baseline ?? void 0;
+          }
+          if (!approved) return false;
+          content2 ??= pluginContentHash(root, platform6);
+          return approved !== content2;
+        }).map((hook) => hook.event)
       )
     ];
     if (events.length === 0) return null;
@@ -70105,6 +70128,91 @@ function readCodexHookApproval(options = {}) {
   } catch {
     return unknown;
   }
+}
+function lengthBytes(size) {
+  const bytes = Buffer.alloc(8);
+  bytes.writeBigUInt64LE(BigInt(size));
+  return bytes;
+}
+function readFile(path, remaining, stat = lstatSync8(path)) {
+  if (!stat.isFile() || stat.size > remaining)
+    throw new Error("Unsupported plugin file");
+  const fd = openSync6(
+    path,
+    constants9.O_RDONLY | constants9.O_NOFOLLOW | constants9.O_NONBLOCK
+  );
+  try {
+    const opened = fstatSync8(fd);
+    if (!opened.isFile() || opened.ino !== stat.ino || opened.dev !== stat.dev || opened.size !== stat.size)
+      throw new Error("Plugin file changed");
+    const bytes = Buffer.allocUnsafe(stat.size + 1);
+    if (readSync4(fd, bytes) !== stat.size)
+      throw new Error("Plugin file changed");
+    return bytes.subarray(0, stat.size);
+  } finally {
+    closeSync8(fd);
+  }
+}
+function migratedHash(home) {
+  const key2 = createHash9("sha256");
+  for (const value of [join13(home, "config.toml"), "remembrance@remembrance"]) {
+    key2.update(lengthBytes(Buffer.byteLength(value))).update(value);
+  }
+  const directory = join13(home, ".hook-trust");
+  try {
+    if (!lstatSync8(directory).isDirectory())
+      throw new Error("Invalid trust directory");
+    const value = readFile(join13(directory, key2.digest("hex")), 71).toString();
+    if (!/^sha256:[0-9a-f]{64}$/.test(value))
+      throw new Error("Invalid baseline");
+    return value;
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+function pluginContentHash(root, platform6) {
+  const hash = createHash9("sha256").update("codex-plugin-bundle-v1");
+  let remaining = 16 * 1024 * 1024;
+  let entries = 1024;
+  function visit(path, relative, depth) {
+    const stat = lstatSync8(path);
+    hash.update(lengthBytes(Buffer.byteLength(relative))).update(relative);
+    if (stat.isDirectory()) {
+      if (depth > 16) throw new Error("Plugin tree too deep");
+      hash.update("directory");
+      const dir = opendirSync3(path);
+      const names = [];
+      try {
+        for (let entry; entry = dir.readSync(); ) {
+          if (--entries < 0) throw new Error("Too many plugin entries");
+          const name = entry.name;
+          if (name.includes("\uFFFD"))
+            throw new Error("Unsupported plugin name");
+          if (name === ".venv" || name === "__pycache__" || name.endsWith(".pyc") || name.endsWith(".egg-info"))
+            continue;
+          names.push(Buffer.from(name));
+        }
+      } finally {
+        dir.closeSync();
+      }
+      const separator = platform6 === "win32" ? "\\" : "/";
+      for (const bytes2 of names.sort(Buffer.compare)) {
+        const name = bytes2.toString();
+        visit(
+          join13(path, name),
+          relative ? relative + separator + name : name,
+          depth + 1
+        );
+      }
+      return;
+    }
+    const bytes = readFile(path, remaining, stat);
+    remaining -= bytes.length;
+    hash.update("file").update(lengthBytes(bytes.length)).update(bytes);
+  }
+  visit(root, "", 0);
+  return "sha256:" + hash.digest("hex");
 }
 function expectedHooks(text, platform6) {
   const parsed = JSON.parse(text);
@@ -70125,7 +70233,7 @@ function expectedHooks(text, platform6) {
         "commandWindows",
         "timeout",
         "statusMessage"
-      ]) || handler.type !== "command" || !nonEmptyString(handler.command) || handler.commandWindows !== void 0 && (!nonEmptyString(handler.commandWindows) || platform6 !== "darwin") || handler.timeout !== void 0 && !(typeof handler.timeout === "number" && Number.isSafeInteger(handler.timeout) && handler.timeout > 0) || handler.statusMessage !== void 0 && !nonEmptyString(handler.statusMessage)) {
+      ]) || handler.type !== "command" || !nonEmptyString(handler.command) || handler.commandWindows !== void 0 && (!nonEmptyString(handler.commandWindows) || !["darwin", "linux", "win32"].includes(platform6)) || handler.timeout !== void 0 && !(typeof handler.timeout === "number" && Number.isSafeInteger(handler.timeout) && handler.timeout > 0) || handler.statusMessage !== void 0 && !nonEmptyString(handler.statusMessage)) {
         return null;
       }
       const identity2 = {
@@ -70134,7 +70242,7 @@ function expectedHooks(text, platform6) {
         hooks: [
           {
             async: false,
-            command: handler.command,
+            command: platform6 === "win32" ? handler.commandWindows ?? handler.command : handler.command,
             ...handler.statusMessage === void 0 ? {} : { statusMessage: handler.statusMessage },
             timeout: handler.timeout ?? 600,
             type: "command"
@@ -70163,10 +70271,19 @@ function trustedHashes(config) {
       const path = tablePath(text);
       current = path?.length === 3 && path[0] === "hooks" && path[1] === "state" && path[2].startsWith(KEY_PREFIX) ? path[2] : null;
       if (current !== null) tables.add(current);
-    } else if (current !== null && text.includes("trusted_hash")) {
-      const match = /^trusted_hash\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$/.exec(text);
-      if (!match || trusted.has(current)) return null;
-      trusted.set(current, match[1] ?? match[2]);
+    } else if (current !== null && /trusted_(?:content_)?hash/.test(text)) {
+      const match = /^(trusted_hash|trusted_content_hash)\s*=\s*(?:"([^"\\]*)"|'([^']*)')\s*(?:#.*)?$/.exec(
+        text
+      );
+      if (!match) return null;
+      const key2 = match[1];
+      const value = match[2] ?? match[3];
+      const approval = trusted.get(current) ?? {};
+      if (approval[key2] !== void 0) return null;
+      if (key2 === "trusted_content_hash" && !/^sha256:[0-9a-f]{64}$/.test(value))
+        return null;
+      approval[key2] = value;
+      trusted.set(current, approval);
     }
   }
   return mentions === tables.size ? trusted : null;
@@ -70211,7 +70328,7 @@ function isRecord8(value) {
 
 // src/local-agent-identity.ts
 import { createPrivateKey, createPublicKey as createPublicKey4 } from "node:crypto";
-import { existsSync as existsSync4, lstatSync as lstatSync8, openSync as openSync6, fstatSync as fstatSync8, closeSync as closeSync8, constants as constants9 } from "node:fs";
+import { existsSync as existsSync4, lstatSync as lstatSync9, openSync as openSync7, fstatSync as fstatSync9, closeSync as closeSync9, constants as constants10 } from "node:fs";
 import { homedir as homedir9 } from "node:os";
 import { join as join14 } from "node:path";
 var nodeFileSystem = {
@@ -70224,13 +70341,13 @@ var nodeFileSystem = {
   privateProtection: verifyWindowsLocalFileProtection
 };
 function verifyWindowsLocalFileProtection(path) {
-  const before = lstatSync8(path, { bigint: true });
-  const descriptor = openSync6(path, constants9.O_RDONLY | (constants9.O_NOFOLLOW ?? 0));
+  const before = lstatSync9(path, { bigint: true });
+  const descriptor = openSync7(path, constants10.O_RDONLY | (constants10.O_NOFOLLOW ?? 0));
   try {
-    assertWindowsPrivateRead(path, "file", before, fstatSync8(descriptor, { bigint: true }));
+    assertWindowsPrivateRead(path, "file", before, fstatSync9(descriptor, { bigint: true }));
     return true;
   } finally {
-    closeSync8(descriptor);
+    closeSync9(descriptor);
   }
 }
 var supportedProviders = /* @__PURE__ */ new Set([
@@ -70473,7 +70590,7 @@ function recordConnectionDoctorLifecycleProbe(options = {}) {
     if (typeof components.session_start !== "string") return false;
     if (process.platform === "win32") ensureWindowsPrivateDirectorySync(healthDir);
     else mkdirSync4(healthDir, { recursive: true, mode: 448 });
-    const directoryMetadata = lstatSync9(healthDir);
+    const directoryMetadata = lstatSync10(healthDir);
     if (directoryMetadata.isSymbolicLink() || !directoryMetadata.isDirectory()) {
       return false;
     }
@@ -70491,7 +70608,7 @@ function recordConnectionDoctorLifecycleProbe(options = {}) {
       try {
         writeFileSync4(descriptor, value);
       } finally {
-        closeSync9(descriptor);
+        closeSync10(descriptor);
       }
     } else writeFileSync4(temporaryPath, value, { mode: 384, flag: "wx" });
     renameSync4(temporaryPath, path);
@@ -70714,9 +70831,11 @@ function localConnectionStatusWithinCredentialRead(result, options) {
       env,
       pluginRoot: options.codexPluginRoot,
       runningVersion: options.pluginVersion,
+      codexVersion: options.codexVersion,
       managedPolicy: options.codexManagedPolicy
     }),
-    "get_connection_status"
+    "get_connection_status",
+    process.platform === "win32"
   );
   const registryReady = response.ok === true;
   const insecureCredential = sharedConfig.api_key_present && sharedConfig.secure_permissions === false;
@@ -71146,7 +71265,7 @@ function apiDestinationStatus(baseUrl, source) {
   return {
     kind: normalized2 === "https://remembrance.dev" ? "remembrance_cloud" : "custom",
     source,
-    fingerprint: createHash9("sha256").update(normalized2, "utf8").digest("hex").slice(0, 16)
+    fingerprint: createHash10("sha256").update(normalized2, "utf8").digest("hex").slice(0, 16)
   };
 }
 function missingPluginLifecycleHealth(surface) {
@@ -71372,7 +71491,7 @@ async function checkClientUpdate(input) {
 }
 
 // src/installed-client-version.ts
-import { lstat as lstat6, readdir as readdir3, readFile } from "node:fs/promises";
+import { lstat as lstat6, readdir as readdir3, readFile as readFile2 } from "node:fs/promises";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
 import { basename as basename3, dirname as dirname13, join as join16 } from "node:path";
 var MAX_MANIFEST_BYTES2 = 16 * 1024;
@@ -71456,7 +71575,7 @@ async function readBoundedRegularJson(path) {
     if (metadata2.isSymbolicLink() || !metadata2.isFile() || metadata2.size > MAX_MANIFEST_BYTES2) {
       return null;
     }
-    const text = await readFile(path, "utf8");
+    const text = await readFile2(path, "utf8");
     if (Buffer.byteLength(text, "utf8") > MAX_MANIFEST_BYTES2) return null;
     const parsed = JSON.parse(text);
     return isRecord11(parsed) ? parsed : null;
@@ -71667,7 +71786,7 @@ function inspectPrivateLearningOutbox2(input, dependencies = {}) {
 }
 var MAX_REMOTE_RESPONSE_BYTES = 4 * 1024 * 1024;
 var DOCTOR_PROBE_TIMEOUT_MS = 7500;
-var SERVER_VERSION = true ? "0.2.45" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.2.46" : "0.0.0-dev";
 var tools2 = toolDefinitions;
 var doctorCliRequested = process.argv[2] === "doctor";
 var nativeContextCliRequested = process.argv[2] === "--native-context";
@@ -71711,7 +71830,7 @@ var PRINCIPAL_SESSION_AWAITED_TOOLS = /* @__PURE__ */ new Set([
   "report_task_outcome"
 ]);
 function apiAccessKey(access) {
-  return createHash10("sha256").update(
+  return createHash11("sha256").update(
     [
       access.configuration.baseUrl,
       access.credential.source,
@@ -71829,6 +71948,7 @@ async function dispatchJsonRpcRequest(request2) {
       });
     }
     const hookApproval = readCodexHookApproval({
+      codexVersion: connectedClientInfo?.version,
       runningVersion: SERVER_VERSION
     });
     const hookShowsUpdate = configuredClientSurface() !== "mcp" && !hookApproval;
@@ -72194,6 +72314,7 @@ async function callNetworkToolWithinExecution(definition, payload, access, trans
   });
   if (definition.name === "get_connection_status") {
     const status = localConnectionStatus(result, {
+      codexVersion: connectedClientInfo?.version,
       apiBase: access.configuration.baseUrl,
       apiUrlSource: access.configuration.source,
       pluginVersion: SERVER_VERSION
@@ -75148,6 +75269,7 @@ async function runLocalConnectionDoctor(options, execution = "mcp_tool", access 
     privateSkillOutboxPromise
   ]);
   const connectionStatus = localConnectionStatus(connectionResult, {
+    codexVersion: connectedClientInfo?.version,
     apiBase: access.configuration.baseUrl,
     apiUrlSource: access.configuration.source,
     pluginVersion: SERVER_VERSION
@@ -75167,6 +75289,7 @@ async function runLocalConnectionDoctor(options, execution = "mcp_tool", access 
     activeReadProbe.succeeded = false;
   }
   let report = buildConnectionDoctorReport({
+    windows: process.platform === "win32",
     connection_status: connectionStatus,
     transport: execution === "standalone_cli" ? "standalone_cli" : "local_stdio_mcp",
     host_registration_observed: execution === "mcp_tool",
@@ -75781,7 +75904,7 @@ function localRuntimeProfile(identity2) {
   const runtime = isPluginHostSurface(configuredSurface) ? configuredSurface : "other";
   const clientName = connectedClientInfo?.name ?? agentHostBySurface(runtime)?.host_name ?? "MCP";
   const hostSurface = localRuntimeHostSurface(runtime, clientName);
-  const profileDigest = createHash10("sha256").update(
+  const profileDigest = createHash11("sha256").update(
     [identity2.key_id, runtime, hostSurface, clientName.toLowerCase()].join(
       ":"
     ),

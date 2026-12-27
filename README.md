@@ -500,6 +500,12 @@ screen appears, continue: Codex may be reusing an existing valid trust
 decision. Changed hook definitions show the same review screen again. Fully
 restart Codex before verification.
 
+On Codex 0.177, even a version-only update can pause all six Remembrance
+hooks. A successful `codex exec` run can still leave automatic search and
+session reports off. Open Codex in a terminal, choose **Review hooks**,
+check each Remembrance hook and press `t` on that hook to trust it. Fully
+restart Codex and run `run_connection_doctor` again.
+
 ### OpenClaw — plugin (skill + tools + conversation hooks)
 
 ```bash

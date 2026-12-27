@@ -70,22 +70,20 @@ Codex may be reusing an existing valid trust decision. Changed hook definitions
 show the same review screen again; this is a Codex security boundary and the
 installer does not bypass it. Fully restart Codex before verification.
 
-**After an update.** Codex trusts a hook by the hash of its registration (its
-event, matcher and command, not the script's content), so an update that
-changes a registration holds that hook until you approve it again. Updating
-from 0.1.x to 0.2.0 changed all five then registered: Codex held
-`SessionStart`, `UserPromptSubmit`, `PostToolUse`, and `Stop` as modified and
-the new `SubagentStop` as new, and ran no Remembrance hook until you approved
-them in the review above. The following 0.2.18 trust-preservation statements
-apply to non-Windows installations. Windows adds platform-specific commands
-and uses the native host's normal hook review. Updating from 0.2.18 asks for a review of one hook
-only: the new `SubagentStart`, which gives subagents the preference snapshot.
-Until you approve it, a subagent starts without that snapshot and, before
-governed work, uses the one in its own `query_skills` or `invoke_skill` result
-or calls `get_effective_preferences`. `SessionStart`, `UserPromptSubmit`,
-`PostToolUse`, `Stop`, and `SubagentStop` keep their 0.2.18 registrations and
-their trust, so every prompt still gets its search and its preference
-snapshot. The MCP tools keep working throughout. While Codex holds any hook,
+**After an update.** Codex 0.177 checks the contents of the installed
+plugin. Once Codex remembers those contents, even a version-only update
+puts all six Remembrance hooks on hold. Open Codex in a terminal, choose
+**Review hooks**, open each Remembrance hook, check its command and press
+`t` to trust it. Fully restart Codex. A successful `codex exec` run does
+not mean the hooks ran. It cannot ask you to review them. The MCP tools
+keep working, but automatic prompt search and session reports pause until
+you approve the hooks again.
+
+Codex 0.145 checks the registration of each hook. On macOS and Linux,
+compared with 0.2.18, only `SubagentStart` is new. Until you approve it,
+a subagent starts without the preference snapshot and can get it from
+`query_skills`, `invoke_skill` or `get_effective_preferences`. Windows uses
+platform-specific commands. While Codex holds any hook,
 the bundled MCP server says so where the agent sees it:
 
 - Its initialize instructions carry one line after the core rules:
@@ -98,10 +96,12 @@ the bundled MCP server says so where the agent sees it:
   `hooks_pending_approval` with the held hooks and the exact review step and
   command, and the doctor's plugin lifecycle check warns with the same step.
 
-The server reads this without running Codex: the hash Codex recorded when each
-Remembrance hook was approved (`[hooks.state]` in the `config.toml` of the Codex
-home the plugin is installed in) against the hash of the installed
-`hooks/hooks.json`. It reports hook event names only, never paths, hashes or
+The server reads the Remembrance entries under `[hooks.state]` in the
+installed Codex home's `config.toml` without running Codex. It compares
+`trusted_hash` with each registration in `hooks/hooks.json` and, when present,
+`trusted_content_hash` with the installed plugin tree. For older approvals,
+Codex 0.177 may store the same check in a Remembrance entry under
+`.hook-trust`. The server reports hook event names only, never paths, hashes or
 other plugins' entries. Off Codex, and once Codex trusts every hook, it adds
 nothing. When it cannot read that state (a `config.toml` or `hooks.json` form
 it was not checked against, a file over its bound, or a held reading of a
