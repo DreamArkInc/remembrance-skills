@@ -1,21 +1,16 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
-import { dirname, relative } from "node:path";
+import { dirname, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
-
-export const hookScripts = Object.freeze([
-  "session-start.mjs", "query-on-prompt.mjs", "record-detail-open.mjs", "report-host-policy-denial.mjs",
-  "route-local-memory.mjs", "contribute-on-stop.mjs", "subagent-start.mjs", "session-end.mjs",
-  "client-report-time-send.mjs",
-]);
+import { hookScripts } from "./windows-hook-entries.mjs";
+export { hookScripts };
 
 export function isHookEntry(path) {
   if (!path) return false;
-  const scripts = dirname(fileURLToPath(import.meta.url));
-  if (hookScripts.includes(relative(scripts, path))) return true;
   try {
-    return hookScripts.includes(relative(scripts, realpathSync(path)));
+    const scripts = dirname(realpathSync(fileURLToPath(import.meta.url)));
+    return hookScripts.includes(relative(scripts, realpathSync(path)).split(sep).join("/"));
   } catch {
     return false;
   }

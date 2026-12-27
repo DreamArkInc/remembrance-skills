@@ -45,7 +45,7 @@ import {
   sessionIdFor,
   transferSubagentObligations,
   writePromptedCount,
-} from "./hook-core.mjs";
+} from "../hook-runtime/hook-core.mjs";
 
 // Given parsed Codex input, decide and (on a block) record the new prompted
 // count. Returns { allow, why, output? }. `env` and the count fns are injectable.

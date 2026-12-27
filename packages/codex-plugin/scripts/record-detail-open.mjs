@@ -27,7 +27,7 @@ import {
   sessionIdFor,
   toolResponseIndicatesFailure,
   valueEpisodeFromResponse,
-} from "./hook-core.mjs";
+} from "../hook-runtime/hook-core.mjs";
 
 const CONTRIBUTION_TOOLS = [
   "submit_query_feedback",

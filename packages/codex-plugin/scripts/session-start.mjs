@@ -17,7 +17,7 @@ import {
   sessionIdFor,
   sessionSkillsDirective,
   warmPrincipalSession,
-} from "./hook-core.mjs";
+} from "../hook-runtime/hook-core.mjs";
 
 function pluginVersion() {
   try {

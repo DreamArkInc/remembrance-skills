@@ -22,7 +22,7 @@ import {
   projectPreferenceSnapshot,
   resolveApiCredential,
   warmPrincipalSession,
-} from "./hook-core.mjs";
+} from "../hook-runtime/hook-core.mjs";
 
 // The plugin version the warm-up registers, as SessionStart does, so an
 // exchange made here keeps the admin view's client version.

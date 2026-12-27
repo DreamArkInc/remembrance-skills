@@ -37,7 +37,7 @@ import {
   sessionIdFor,
   sharedConfigCredentialNotice,
   writeHookOutputAndExit,
-} from "./hook-core.mjs";
+} from "../hook-runtime/hook-core.mjs";
 
 function errorName(error) {
   return error instanceof Error ? error.name || error.message : "Error";

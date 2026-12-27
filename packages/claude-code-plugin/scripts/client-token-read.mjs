@@ -9,6 +9,7 @@ const MAX_BYTES = 64 * 1024 * 1024;
 const CHUNK = 1024 * 1024;
 const linkedKinds = new Set(["user", "assistant", "attachment"]);
 const linkedSystem = new Set(["stop_hook_summary", "turn_duration", "subagent_file_changes"]);
+const linkedInMain = new Set(["api_error", "informational"]);
 const plainKinds = new Set(["api-request-shape", "api-request-blob", "api-request", "queue-operation", "atis-latch",
   "last-prompt", "tools-used", "cost-state", "data-flow-incomplete"]);
 const helperCall = /^(Agent|Task)$/;
@@ -31,31 +32,40 @@ function units(usage) {
   return fields.reduce((a, b) => a + b);
 }
 
-// The helper that a notice names, the call that gave it the work, and whether it finished. Its own words follow in the same
-// text, so only the first lines count. A helper that failed or was stopped has no finished work to show.
-const noticeLines = new RegExp("^<task-notification>\\s*<task-id>([A-Za-z0-9_-]{1,64})</task-id>(?:\\s*<tool-use-id>([^<\\s]+)" +
-  "</tool-use-id>)?(?:\\s*<output-file>[^<]*</output-file>)?(?:\\s*<status>([^<]*)</status>)?");
+// The helpers or commands that a notice names, the call that gave the first one its work, and whether it finished. A
+// helper's own words follow the summary, so only the lines before it count. A helper that failed or was stopped has no
+// finished work to show.
+const noticeLines = new RegExp("^<task-notification>\\s*<task-id>[A-Za-z0-9_-]{1,64}</task-id>" +
+  "(?:\\s*<tool-use-id>([^<\\s]+)</tool-use-id>)?(?:\\s*<output-file>[^<]*</output-file>)?(?:\\s*<status>([^<]*)</status>)?");
 function readNotice(origin, content) {
   if (origin?.kind === "peer")
-    return { id: isId(origin.senderTaskId) ? origin.senderTaskId : null, finished: Boolean(origin.handback) };
-  if (origin?.kind !== "task-notification") return { id: null, finished: false };
-  const [, id = null, call, status] = typeof content === "string" && content.indexOf("<task-notification>", 1) < 0 &&
-    noticeLines.exec(content) || [];
-  return { id, call, finished: !["failed", "killed", "stopped"].includes(status) };
+    return { ids: isId(origin.senderTaskId) ? [origin.senderTaskId] : [], finished: Boolean(origin.handback) };
+  if (origin?.kind !== "task-notification") return { ids: [], finished: false };
+  const lines = typeof content === "string" && content.indexOf("<task-notification>", 1) < 0 && noticeLines.exec(content);
+  if (!lines) return { ids: [], finished: true };
+  const ids = Array.from(content.split("<summary>", 1)[0].matchAll(/<task-id>([^<]*)/g), ([, id]) => id);
+  return { ids, call: lines[1], finished: ids.length > 1 || !["failed", "killed", "stopped"].includes(lines[2]) };
 }
 
 // Keep links, times, ids and token numbers of one row, and mark a row that the count cannot rely on.
-function record(row, agent, hid) {
-  const linked = linkedKinds.has(row.type) || (row.type === "system" && linkedSystem.has(row.subtype));
+function record(row, agent, hid, self) {
+  // Claude Code shortened the history by itself. The chain goes on from this row, which names the last one before it.
+  const shortened = !agent && row.type === "system" && row.subtype === "compact_boundary" &&
+    row.compactMetadata?.trigger === "auto" && row.parentUuid === null;
+  const linked = linkedKinds.has(row.type) || shortened ||
+    (row.type === "system" && (linkedSystem.has(row.subtype) || (!agent && linkedInMain.has(row.subtype))));
   const item = { at: Date.parse(row.timestamp), bad: agent ? row.agentId !== agent : Object.hasOwn(row, "agentId") };
   if (!linked) {
+    // A shortened history comes from this session itself. Any other source was copied or continued.
+    const own = !agent && row.type === "derived-from" && Array.isArray(row.sessions) && row.sessions.length > 0 &&
+      row.sessions.every(one => one?.id === self && one.via === "compact");
     if (!plainKinds.has(row.type)) item.bad ||= row.type === "system" || !text(row.type) || !row.type.trim() ||
-      historyMarker.test(row.type) || foreign.some(key => Object.hasOwn(row, key));
+      (historyMarker.test(row.type) && !own) || foreign.some(key => Object.hasOwn(row, key));
     if (row.type === "api-request") item.request = row.id ?? null;
     return item;
   }
   item.uuid = row.uuid;
-  item.parent = row.parentUuid;
+  item.parent = shortened ? row.logicalParentUuid : row.parentUuid;
   item.bad ||= !text(row.uuid);
   const content = row.message?.content;
   if (row.type === "user") {
@@ -67,10 +77,11 @@ function record(row, agent, hid) {
       const answer = row.toolUseResult;
       if (answer && typeof answer === "object") {
         item.agent = answer.agentId ?? answer.resumedAgentId ?? null;
-        if (item.agent) item.notice = { id: item.agent, call: item.results[0], finished: answer.status === "completed" };
+        if (item.agent) item.notice = { ids: [item.agent], call: item.results[0], finished: answer.status === "completed" };
+        item.command = answer.backgroundTaskId;
       }
       item.order = agent && item.hid && content.some(block => block?.type === "text");
-    } else if (item.hid && !row.turnCompanion && (!row.isMeta || row.origin?.kind)) {
+    } else if (item.hid && !row.turnCompanion && !row.isCompactSummary && (!row.isMeta || row.origin?.kind)) {
       const kind = row.origin?.kind;
       item.work = kind === undefined || kind === "human" ? "user" : "notice";
       if (item.work === "notice") item.notice = readNotice(row.origin, content);
@@ -96,7 +107,7 @@ function record(row, agent, hid) {
 // starts as a copy of the session has its order beside the result of the call that sent it, and no rows for its requests.
 function divide(rows, agent) {
   const messages = new Map(), open = new Map();
-  const file = { rows, spells: [], calls: new Map(), orders: [], finishes: [], messages, strays: [] };
+  const file = { rows, spells: [], calls: new Map(), orders: [], commands: new Map(), finishes: [], messages, strays: [] };
   let previous, spell, active;
   rows.forEach((row, index) => {
     const copy = !spell && row.order;
@@ -125,6 +136,9 @@ function divide(rows, agent) {
         open.delete(id);
       }
       if (row.agent) file.orders.push({ agent: row.agent, calls: row.results, hid: spell?.hid, at, index });
+      // An id that comes twice names no command.
+      if (isId(row.command)) file.commands.set(row.command, file.commands.has(row.command) ? null :
+        { calls: row.results, hid: spell?.hid, index });
     } else row.bad ||= previous !== undefined && row.parent !== previous.uuid;
     previous = row;
     if (row.work) spell.openers.push(row);
@@ -153,7 +167,7 @@ function divide(rows, agent) {
 }
 
 function session(path, check) {
-  const ids = new Map();
+  const ids = new Map(), self = basename(path, ".jsonl");
   const hid = id => ids.get(id) ?? ids.set(id, digest(id, 32)).get(id);
   let budget = MAX_BYTES;
 
@@ -184,7 +198,7 @@ function session(path, check) {
       check(end - start);
       let row;
       try { row = JSON.parse(data.toString("utf8", start, end)); } catch {}
-      rows.push(row && typeof row === "object" ? record(row, agent, hid) : { bad: true });
+      rows.push(row && typeof row === "object" ? record(row, agent, hid, self) : { bad: true });
     }
     requireValue(!agent || start === data.length);
     return divide(rows, agent);
@@ -213,11 +227,12 @@ function session(path, check) {
       }
     }
   }
-  const own = join(dirname(path), basename(path, ".jsonl"));
+  const own = join(dirname(path), self);
   if (folder(own)) list(join(own, "subagents"));
   const open = helper => helper.file ??= load(helper.name, helper.id);
 
-  // The turn in which the user asked. A notice belongs to the request that gave its helper work, if that is one request.
+  // The turn in which the user asked. A notice belongs to the request that gave its helper work or
+  // started its command with the call that the notice names, if that is one request.
   const roots = new Map();
   const askers = orders => new Set(orders.map(one => rootOf(one.hid)));
   const only = found => found.size === 1 ? [...found][0] : null;
@@ -225,8 +240,14 @@ function session(path, check) {
     if (!roots.has(id)) {
       roots.set(id, null);
       const turn = turns.get(id);
-      roots.set(id, only(new Set((turn?.openers ?? []).map(({ work, notice }) => work === "user" ? id :
-        only(askers(main.orders.filter(one => one.agent === notice.id && one.index < turn.from)))))));
+      roots.set(id, only(new Set((turn?.openers ?? []).map(({ work, notice }) => {
+        if (work === "user") return id;
+        if (notice.ids.length !== 1) return null;
+        const [name] = notice.ids, command = main.commands.get(name);
+        const given = main.orders.filter(one => one.agent === name);
+        if (command?.calls.includes(notice.call)) given.push(command);
+        return only(askers(given.filter(one => one.index < turn.from)));
+      }))));
     }
     return roots.get(id);
   }
@@ -292,13 +313,13 @@ function session(path, check) {
     const earlier = one => !(one.at >= at), orders = main.orders.filter(earlier);
     for (const one of orders) requireValue(rootOf(one.hid) !== root || helpers.has(one.agent));
     // A helper that had finished by then, as the main file says, must show the end of that work in its own file.
-    for (const { id, call, at: end, index } of main.finishes) {
+    for (const { ids, call, at: end, index } of main.finishes) {
       if (index < begin.from || (end > at && !(index <= limit?.first))) continue;
-      const known = main.orders.filter(one => one.agent === id && one.index <= index);
+      const known = main.orders.filter(one => ids.includes(one.agent) && one.index <= index);
       const order = call ? known.find(one => one.calls.includes(call)) : known.at(-1);
-      requireValue(id && (order || !known.length));
+      requireValue(ids.length && (order ? ids.length === 1 : !known.length));
       if (!order || rootOf(order.hid) !== root) continue;
-      const last = [...open(helpers.get(id)).messages.values()].findLast(message => message.at <= end);
+      const last = [...open(helpers.get(order.agent)).messages.values()].findLast(message => message.at <= end);
       requireValue(last?.final && last.at >= order.at);
     }
 
