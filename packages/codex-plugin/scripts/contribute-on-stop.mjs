@@ -30,9 +30,17 @@
 // All decision logic lives in hook-core.mjs; this file only reads Codex's stdin,
 // calls decideStop, records the new prompted count on a block, and prints.
 
+import { spawn } from "node:child_process";
+import { performance } from "node:perf_hooks";
 import process from "node:process";
+import { fileURLToPath } from "node:url";
+import { readCodexWindows } from "./client-token-read.mjs";
+import { reportDigest, tokenFolder, withAccess } from "./client-token-store.mjs";
 import {
+  clientTimeDestination,
   clientTimeEndTurn,
+  clientTimeIdentity,
+  resolveApiAccessSnapshot,
   parseHookInputJson,
   agentLedgerIdFor,
   completionContinuationReason,
@@ -77,15 +85,103 @@ export async function handleStopHook(input, options = {}) {
 
 async function finishTurn(input, options, entry) {
   const result = await decideStopHook(input, options);
+  const env = options.env ?? process.env;
+  let view = null;
+  let recorded = false;
+  let finish;
+  let counts;
   try {
-    clientTimeEndTurn(input, {
+    recorded = clientTimeEndTurn(input, {
       entry,
-      env: options.env ?? process.env,
+      env,
       host: "codex",
       allow: result.allow,
+      send: (time) => { finish = launchReports(time, env); },
+      committed: (committed) => (view = committed),
     });
   } catch {}
+  try {
+    if (input?.hook_event_name === "Stop" && !input.agent_id && typeof input.session_id === "string" && input.session_id) {
+      tokenStop(input, env, view, recorded, options.sendTokens ?? ((data) => { counts = data; }));
+    }
+  } catch {} finally {
+    try { finish?.(counts); } catch {}
+  }
   return result;
+}
+
+// The Codex token pass at the main Stop, after the time report's commit and sender.
+// Without a committed time view it only sights the turn; it reads Codex's session files only
+// for handed-off main reports with a sighting, an anchor and the matching capability.
+export function tokenStop(input, env, view, recorded, send) {
+  const deadline = performance.now() + 20;
+  withAccess(tokenFolder(env, input.session_id), {}, (session) => {
+    if (!view) {
+      session.sight(clientTimeDestination(resolveApiAccessSnapshot(env)), clientTimeIdentity(input, "codex"), null);
+      return;
+    }
+    const listed = session.names().filter((name) => name.startsWith("a."));
+    const anchors = session.anchors();
+    const sightings = session.sightings();
+    const reports = view.handed.filter((h) => !h.sub);
+    if (reports.length && typeof input.transcript_path === "string" && session.cap(view.dest, view.cap_at) !== null) {
+      const eligible = reports.flatMap((h) => {
+        const slot = anchors.get(reportDigest(h.report_id));
+        const seen = sightings.filter((s) => s.hid === h.hid);
+        return slot && seen.length && seen.every((s) => s.dest === view.dest && s.start === h.start)
+          ? [{ report_id: h.report_id, window: { hid: h.hid, deferred: h.deferred, anchor: slot.anchor } }]
+          : [];
+      });
+      // The earliest measured turn of every handed-off main report, by its position in the time view's kept turns.
+      // When that turn is unclear, or no eligible report measures it, the session file is not read.
+      const at = reports.map((h) => {
+        const i = view.turns.findIndex((t) => t.hid === h.hid);
+        return i >= 0 && i === view.turns.findLastIndex((t) => t.hid === h.hid) && view.turns[i].start === h.start ? i : -1;
+      });
+      const first = at.includes(-1) ? null : view.turns[Math.min(...at)].hid;
+      const results = first && eligible.some((e) => e.window.hid === first)
+        ? readCodexWindows({ transcriptPath: input.transcript_path, windows: eligible.map((e) => e.window), deadline, first })
+        : [];
+      const figures = eligible.flatMap((e, i) =>
+        results[i] ? [{ report_id: e.report_id, total_tokens: results[i].total_tokens, u: results[i].u, role: "m" }] : []);
+      if (figures.length) send({ dest: view.dest, cap_at: view.cap_at, figures }, env);
+    }
+    if (recorded) for (const name of listed) session.remove(name);
+    const kept = sightings.filter((s) => view.turns.some((t) => t.hid === s.hid));
+    for (const s of sightings) if (!kept.includes(s)) session.remove(s.name);
+    session.sight(view.dest, view.hid, view.turns.find((t) => t.hid === view.hid)?.start ?? null, kept);
+  });
+}
+
+export function launchReports(time, env) {
+  const frame = JSON.stringify(time) + "\n";
+  const size = Buffer.byteLength(frame);
+  if (size > 8192) return;
+  const script = fileURLToPath(new URL("../hook-runtime/client-report-token-send.mjs", import.meta.url));
+  const child = spawn(process.execPath, [script], {
+    env,
+    detached: true,
+    stdio: ["pipe", "ignore", "ignore"],
+    windowsHide: true,
+  });
+  child.on("error", () => {});
+  child.stdin.on("error", () => {});
+  child.unref();
+  try {
+    child.stdin.write(frame);
+  } catch {
+    child.stdin.end();
+    return;
+  }
+  return (counts) => {
+    try {
+      if (!counts) return;
+      const bytes = JSON.stringify(counts);
+      if (size + Buffer.byteLength(bytes) <= 8192) child.stdin.write(bytes);
+    } finally {
+      child.stdin.end();
+    }
+  };
 }
 
 async function decideStopHook(input, options) {

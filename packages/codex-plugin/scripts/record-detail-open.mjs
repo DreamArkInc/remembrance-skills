@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 
 import process from "node:process";
+import { observeTokens } from "./client-token-store.mjs";
 import {
+  clientTimeDestination,
+  clientTimeIdentity,
   clientTimeObserveReport,
+  resolveApiAccessSnapshot,
   reportIdFromToolResponse,
   parseHookInputJson,
   agentLedgerIdFor,
@@ -189,12 +193,23 @@ export async function handlePostToolUse(input, options = {}) {
     );
     const id = reportIdFromToolResponse(name, toolArguments(input), toolResponse(input));
     if (id) {
-      clientTimeObserveReport({ ...input, tool_name: name }, {
+      let view = null;
+      const recorded = clientTimeObserveReport({ ...input, tool_name: name }, {
         host: "codex",
         env,
         id,
         closed: observation.closed,
+        committed: (committed) => (view = committed),
       });
+      try {
+        if (!input?.agent_id && typeof input?.session_id === "string" && input.session_id) {
+          observeTokens({
+            env, sessionId: input.session_id, view, recorded, reportId: id, toolUseId: input.tool_use_id,
+            hid: view?.hid ?? clientTimeIdentity(input, "codex"),
+            dest: view?.dest ?? clientTimeDestination(resolveApiAccessSnapshot(env)),
+          });
+        }
+      } catch {}
     }
     if (responseRequestsRemembranceFollowup(toolResponse(input))) {
       return {

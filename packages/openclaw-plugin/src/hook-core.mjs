@@ -8724,6 +8724,7 @@ export function clientTimeCapabilityFromAnswer(answer, at = Date.now()) {
 export {
   usageDir, sessionHash, validClientReportId, validClientState,
   clientTimeDestination, launchClientTimes, isUnusableConfigurationSource, hookRegistryHeaders,
+  clientTimeIdentity, readSecureHookFile, writePrivateHookFile, ensureSecureHookDirectory,
 };
 
 function clientTimeDestination(access) {
@@ -9083,6 +9084,18 @@ function clientTimeTransition(input, role, options, change, sessionHashOverride)
       if (options.send) options.send(data);
       else launchClientTimes(data, env);
     }
+    // After B's commit and sender: a frozen copy of what B just committed.
+    if (typeof options.committed === "function") {
+      try {
+        options.committed(Object.freeze({
+          dest,
+          cap_at: state.cap?.at ?? null,
+          hid: input ? clientTimeIdentity(input, options.host) : null,
+          turns: Object.freeze(state.turns.map((t) => Object.freeze({ hid: t.hid, start: t.start }))),
+          handed: Object.freeze((result.handed ?? []).map(Object.freeze)),
+        }));
+      } catch {}
+    }
     return Boolean(result.recorded);
   } catch {
     return false;
@@ -9198,8 +9211,13 @@ export function clientTimeEndTurn(input, options = {}) {
     selected.end = now;
     selected.sent = now;
     const result = clientTimeShares(state, now);
+    const handed = result.figures.map(({ report_id }) => {
+      const r = state.reports.find((report) => report.id === report_id);
+      const t = state.turns.find((turn) => turn.n === (r.def ?? r.turn));
+      return { report_id, card: r.card, sub: r.sub, deferred: r.def !== undefined, hid: t.hid, start: t.start };
+    });
     Object.assign(state, result.state);
-    return { recorded: true, figures: result.figures, calls: result.calls };
+    return { recorded: true, figures: result.figures, calls: result.calls, handed };
   });
 }
 
