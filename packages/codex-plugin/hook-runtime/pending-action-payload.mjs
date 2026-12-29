@@ -33,7 +33,7 @@
 // A follow-up an earlier build kept in plaintext (local_resupply_payload)
 // stays readable here and is never rewritten; preference arguments were never
 // kept in plaintext, and a plaintext copy beside one is never returned.
-import { assertWindowsPrivateRead, withWindowsPrivateDirectoryReadOperation } from "./windows-private-read.mjs";
+import { assertWindowsHookLedgerRoot, assertWindowsPrivateRead, withWindowsPrivateDirectoryReadOperation } from "./windows-private-read.mjs";
 import {
   createCipheriv,
   createDecipheriv,
@@ -288,16 +288,19 @@ function assertOwned(metadata) {
   }
 }
 
-function assertPrivateDirectory(path) {
+function assertPrivateDirectory(path, defaultHookLedgers = false) {
   if (platform() === "win32") {
-    let descriptor;
+    let before, descriptor;
     try {
-      const before = lstatSync(path, { bigint: true });
+      before = lstatSync(path, { bigint: true });
       if (before.isSymbolicLink() || !before.isDirectory()) throw windowsProtectionRefusal();
       descriptor = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
-      assertWindowsPrivateRead(path, "directory", before, fstatSync(descriptor, { bigint: true }));
+      const opened = fstatSync(descriptor, { bigint: true });
+      if (defaultHookLedgers) assertWindowsHookLedgerRoot(path, before, opened);
+      else assertWindowsPrivateRead(path, "directory", before, opened);
     } catch (error) {
-      if (error?.code === "ENOENT") throw error;
+      // The default hook ledger root is missing only if the first look finds none.
+      if (error?.code === "ENOENT" && !(defaultHookLedgers && before)) throw error;
       throw windowsProtectionRefusal();
     } finally { if (descriptor !== undefined) closeSync(descriptor); }
     return;
@@ -777,8 +780,8 @@ export function inventoryRetainedKeyConsumers(
     files += 1;
     return readRecordText(path, maxBytes);
   };
-  const listDirectory = (path) => {
-    assertPrivateDirectory(path);
+  const listDirectory = (path, defaultHookLedgers = false) => {
+    assertPrivateDirectory(path, defaultHookLedgers);
     return readdirSync(path, { withFileTypes: true });
   };
 
@@ -836,10 +839,10 @@ for (const entry of entries) {
 });
   };
   // A root holding one <ledger>.obligations directory per ledger.
-  const ledgerRoot = (area, root) => {
+  const ledgerRoot = (area, root, defaultHookLedgers = false) => {
     let entries;
     try {
-      entries = listDirectory(root);
+      entries = listDirectory(root, defaultHookLedgers);
     } catch (error) {
       if (!missing(error)) leftDirectory(area, "unlisted");
       return;
@@ -965,7 +968,7 @@ for (const entry of entries) {
   // durable ledger during the scan of that root can still be missed when the
   // parent's ledger sorts first; the transfer copies before it removes, so
   // only that window remains, and only while no key is readable.
-  ledgerRoot("hook_ledgers", usageDirectory(env));
+  ledgerRoot("hook_ledgers", usageDirectory(env), !env?.REMEMBRANCE_USAGE_DIR);
   // Refused, never followed, as the hook refuses it: a linked lifecycle
   // directory is named itself, and neither area below it is read.
   let lifecycleUsable = true;

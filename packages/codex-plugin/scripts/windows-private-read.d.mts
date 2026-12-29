@@ -6,3 +6,5 @@ export function withWindowsPrivateReadOperation<T>(requests: readonly WindowsPri
 export function withWindowsPrivateDirectoryReadOperation<T>(directory: string, originalNames: readonly string[], callback: () => T): T;
 /** The caller must hold its actual consuming fd through the complete current-content read. */
 export function assertWindowsPrivateRead(path: string, kind: "file" | "directory", before: BigIntStats, opened: BigIntStats): void;
+/** The same check for the first access to the default hook ledger root, never for an override. */
+export function assertWindowsHookLedgerRoot(path: string, before: BigIntStats, opened: BigIntStats): void;

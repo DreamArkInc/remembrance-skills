@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, normalize } from "node:path";
 import { assertWindowsFileIdentity, inspectWindowsPrivatePaths, inspectWindowsPrivateDirectoryPage, WINDOWS_ACL_LIMITS, WINDOWS_DIRECTORY_PAGE_LIMITS } from "./windows-file-security.mjs";
 
@@ -13,6 +14,7 @@ import { assertWindowsFileIdentity, inspectWindowsPrivatePaths, inspectWindowsPr
 const operations = new AsyncLocalStorage();
 const directoryOperations = new AsyncLocalStorage();
 const metadataFields = ["dev", "ino", "mode", "uid", "gid", "size", "nlink", "mtimeNs", "ctimeNs", "birthtimeNs"];
+const fieldsWithoutTimes = metadataFields.filter(field => field !== "mtimeNs" && field !== "ctimeNs");
 const refuse = () => { throw new Error("Windows private storage protection could not be verified."); };
 const key = path => normalize(path).toLowerCase();
 const missing = error => error?.code === "ENOENT";
@@ -21,8 +23,8 @@ function regular(metadata, kind) {
   return !metadata.isSymbolicLink() && (kind === "file" ? metadata.isFile() : metadata.isDirectory()) &&
     metadataFields.every(field => typeof metadata[field] === "bigint");
 }
-function sameMetadata(first, second, kind) {
-  return regular(first, kind) && regular(second, kind) && metadataFields.every(field => first[field] === second[field]);
+function sameMetadata(first, second, kind, fields = metadataFields) {
+  return regular(first, kind) && regular(second, kind) && fields.every(field => first[field] === second[field]);
 }
 function closeProof(proof) {
   if (!proof) return;
@@ -36,8 +38,11 @@ function validateRequests(requests) {
     return { path: request.path, kind: request.kind };
   });
 }
-function createProof(requests) {
+function createProof(requests, hookLedgerRoot = null) {
   const paths = new Map(), existing = [];
+  // The native check works in Temp, the parent of the default hook ledger root.
+  const hookParent = hookLedgerRoot === null ? null : key(dirname(hookLedgerRoot));
+  const checkedTemp = hookParent !== null && hookParent === key(tmpdir()) ? hookParent : null;
   const add = (path, kind, privacy) => {
     const prior = paths.get(key(path));
     if (prior && prior.kind !== kind) refuse();
@@ -75,7 +80,13 @@ function createProof(requests) {
       const identity = key(entry.path), record = proof.records.get(identity);
       if (!record || seen.has(identity) || entry.kind !== record.kind || entry.privacy !== record.privacy) refuse();
       seen.add(identity);
-      assertWindowsFileIdentity(entry, record.metadata, fstatSync(descriptors.get(identity), { bigint: true }));
+      const held = fstatSync(descriptors.get(identity), { bigint: true });
+      assertWindowsFileIdentity(entry, record.metadata, held);
+      if (hookLedgerRoot !== null) {
+        const temp = identity === checkedTemp && record.privacy === "integrity";
+        if (!sameMetadata(record.metadata, held, record.kind, temp ? fieldsWithoutTimes : metadataFields)) refuse();
+        if (temp) record.metadata = held;
+      }
       record.entry = entry;
     }
     if (!unchanged(proof)) refuse();
@@ -258,6 +269,15 @@ export function withWindowsPrivateReadOperation(requests, callback) {
 
 /** Called only after the reader has opened its own current, bounded descriptor. */
 export function assertWindowsPrivateRead(path, kind, before, opened) {
+  assertRead(path, kind, before, opened);
+}
+
+/** The same check for the first access to the default hook ledger root, never for an override. */
+export function assertWindowsHookLedgerRoot(path, before, opened) {
+  assertRead(path, "directory", before, opened, path);
+}
+
+function assertRead(path, kind, before, opened, hookLedgerRoot = null) {
   if (process.platform !== "win32") refuse();
   const directoryScope = directoryOperations.getStore();
   if (directoryScope?.active && assertDirectoryRead(directoryScope, path, kind, before, opened)) return;
@@ -279,7 +299,7 @@ export function assertWindowsPrivateRead(path, kind, before, opened) {
     let record = proof?.records.get(key(path));
     if (!record || record.privacy !== "private" || record.kind !== kind) {
       // An unrequested path gets a fresh proof, never grows an operation cache.
-      proof = createProof([{ path, kind }]);
+      proof = createProof([{ path, kind }], hookLedgerRoot);
       record = proof.records.get(key(path));
     }
     if (!record || !regular(before, kind) || !regular(opened, kind)) refuse();

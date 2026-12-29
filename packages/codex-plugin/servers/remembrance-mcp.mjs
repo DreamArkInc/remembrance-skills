@@ -26242,6 +26242,7 @@ import { dirname as dirname2 } from "node:path";
 // ../codex-plugin/scripts/windows-private-read.mjs
 import { AsyncLocalStorage } from "node:async_hooks";
 import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs";
+import { tmpdir as tmpdir2 } from "node:os";
 import { dirname, join as join2, normalize } from "node:path";
 
 // ../codex-plugin/scripts/windows-file-security.mjs
@@ -26626,6 +26627,7 @@ function assertWindowsFileIdentity(entry, before, opened) {
 var operations = new AsyncLocalStorage();
 var directoryOperations = new AsyncLocalStorage();
 var metadataFields = ["dev", "ino", "mode", "uid", "gid", "size", "nlink", "mtimeNs", "ctimeNs", "birthtimeNs"];
+var fieldsWithoutTimes = metadataFields.filter((field) => field !== "mtimeNs" && field !== "ctimeNs");
 var refuse2 = () => {
   throw new Error("Windows private storage protection could not be verified.");
 };
@@ -26634,8 +26636,8 @@ var missing = (error) => error?.code === "ENOENT";
 function regular(metadata2, kind) {
   return !metadata2.isSymbolicLink() && (kind === "file" ? metadata2.isFile() : metadata2.isDirectory()) && metadataFields.every((field) => typeof metadata2[field] === "bigint");
 }
-function sameMetadata(first, second, kind) {
-  return regular(first, kind) && regular(second, kind) && metadataFields.every((field) => first[field] === second[field]);
+function sameMetadata(first, second, kind, fields2 = metadataFields) {
+  return regular(first, kind) && regular(second, kind) && fields2.every((field) => first[field] === second[field]);
 }
 function closeProof(proof) {
   if (!proof) return;
@@ -26648,8 +26650,10 @@ function validateRequests(requests2) {
     return { path: request2.path, kind: request2.kind };
   });
 }
-function createProof(requests2) {
+function createProof(requests2, hookLedgerRoot = null) {
   const paths = /* @__PURE__ */ new Map(), existing = [];
+  const hookParent = hookLedgerRoot === null ? null : key(dirname(hookLedgerRoot));
+  const checkedTemp = hookParent !== null && hookParent === key(tmpdir2()) ? hookParent : null;
   const add = (path, kind, privacy) => {
     const prior = paths.get(key(path));
     if (prior && prior.kind !== kind) refuse2();
@@ -26688,7 +26692,13 @@ function createProof(requests2) {
       const identity2 = key(entry.path), record4 = proof.records.get(identity2);
       if (!record4 || seen.has(identity2) || entry.kind !== record4.kind || entry.privacy !== record4.privacy) refuse2();
       seen.add(identity2);
-      assertWindowsFileIdentity(entry, record4.metadata, fstatSync(descriptors.get(identity2), { bigint: true }));
+      const held = fstatSync(descriptors.get(identity2), { bigint: true });
+      assertWindowsFileIdentity(entry, record4.metadata, held);
+      if (hookLedgerRoot !== null) {
+        const temp = identity2 === checkedTemp && record4.privacy === "integrity";
+        if (!sameMetadata(record4.metadata, held, record4.kind, temp ? fieldsWithoutTimes : metadataFields)) refuse2();
+        if (temp) record4.metadata = held;
+      }
       record4.entry = entry;
     }
     if (!unchanged(proof)) refuse2();
@@ -26887,6 +26897,12 @@ function withWindowsPrivateReadOperation(requests2, callback) {
   }
 }
 function assertWindowsPrivateRead(path, kind, before, opened) {
+  assertRead(path, kind, before, opened);
+}
+function assertWindowsHookLedgerRoot(path, before, opened) {
+  assertRead(path, "directory", before, opened, path);
+}
+function assertRead(path, kind, before, opened, hookLedgerRoot = null) {
   if (process.platform !== "win32") refuse2();
   const directoryScope = directoryOperations.getStore();
   if (directoryScope?.active && assertDirectoryRead(directoryScope, path, kind, before, opened)) return;
@@ -26907,7 +26923,7 @@ function assertWindowsPrivateRead(path, kind, before, opened) {
     }
     let record4 = proof?.records.get(key(path));
     if (!record4 || record4.privacy !== "private" || record4.kind !== kind) {
-      proof = createProof([{ path, kind }]);
+      proof = createProof([{ path, kind }], hookLedgerRoot);
       record4 = proof.records.get(key(path));
     }
     if (!record4 || !regular(before, kind) || !regular(opened, kind)) refuse2();
@@ -30717,7 +30733,7 @@ import {
   readSync as readSync2,
   readdirSync
 } from "node:fs";
-import { homedir as homedir2, tmpdir as tmpdir2, userInfo, platform } from "node:os";
+import { homedir as homedir2, tmpdir as tmpdir3, userInfo, platform } from "node:os";
 import { join as join5 } from "node:path";
 var RESUPPLY_ENVELOPE_VERSION = "completion-resupply-envelope-v1";
 var OBLIGATION_VERSION = "completion-obligation-v1";
@@ -30815,7 +30831,7 @@ function openResupplyEnvelope(obligation, key2) {
   return payload;
 }
 function usageDirectory(env) {
-  return env?.REMEMBRANCE_USAGE_DIR ? String(env.REMEMBRANCE_USAGE_DIR) : join5(tmpdir2(), `remembrance-usage-${localUsageOwnerId()}`);
+  return env?.REMEMBRANCE_USAGE_DIR ? String(env.REMEMBRANCE_USAGE_DIR) : join5(tmpdir3(), `remembrance-usage-${localUsageOwnerId()}`);
 }
 function stateRoot(env, homeDirectory = homedir2()) {
   const configured = String(env?.XDG_STATE_HOME ?? "").trim();
@@ -30863,16 +30879,18 @@ function assertOwned(metadata2) {
     throw new Error("Local state is not owned by the current user.");
   }
 }
-function assertPrivateDirectory(path) {
+function assertPrivateDirectory(path, defaultHookLedgers = false) {
   if (platform() === "win32") {
-    let descriptor;
+    let before, descriptor;
     try {
-      const before = lstatSync4(path, { bigint: true });
+      before = lstatSync4(path, { bigint: true });
       if (before.isSymbolicLink() || !before.isDirectory()) throw windowsProtectionRefusal();
       descriptor = openSync4(path, constants6.O_RDONLY | (constants6.O_NOFOLLOW ?? 0));
-      assertWindowsPrivateRead(path, "directory", before, fstatSync4(descriptor, { bigint: true }));
+      const opened = fstatSync4(descriptor, { bigint: true });
+      if (defaultHookLedgers) assertWindowsHookLedgerRoot(path, before, opened);
+      else assertWindowsPrivateRead(path, "directory", before, opened);
     } catch (error) {
-      if (error?.code === "ENOENT") throw error;
+      if (error?.code === "ENOENT" && !(defaultHookLedgers && before)) throw error;
       throw windowsProtectionRefusal();
     } finally {
       if (descriptor !== void 0) closeSync4(descriptor);
@@ -31222,8 +31240,8 @@ function inventoryRetainedKeyConsumers(env, { limits = INVENTORY_LIMITS, lanes, 
     files += 1;
     return readRecordText(path, maxBytes);
   };
-  const listDirectory = (path) => {
-    assertPrivateDirectory(path);
+  const listDirectory = (path, defaultHookLedgers = false) => {
+    assertPrivateDirectory(path, defaultHookLedgers);
     return readdirSync(path, { withFileTypes: true });
   };
   const ledgerRecord = (area, directory, name) => {
@@ -31266,10 +31284,10 @@ function inventoryRetainedKeyConsumers(env, { limits = INVENTORY_LIMITS, lanes, 
       }
     });
   };
-  const ledgerRoot = (area, root) => {
+  const ledgerRoot = (area, root, defaultHookLedgers = false) => {
     let entries;
     try {
-      entries = listDirectory(root);
+      entries = listDirectory(root, defaultHookLedgers);
     } catch (error) {
       if (!missing3(error)) leftDirectory(area, "unlisted");
       return;
@@ -31360,7 +31378,7 @@ function inventoryRetainedKeyConsumers(env, { limits = INVENTORY_LIMITS, lanes, 
       true
     );
   }
-  ledgerRoot("hook_ledgers", usageDirectory(env));
+  ledgerRoot("hook_ledgers", usageDirectory(env), !env?.REMEMBRANCE_USAGE_DIR);
   let lifecycleUsable = true;
   try {
     assertPrivateDirectory(lifecycle);
@@ -68569,7 +68587,7 @@ import {
   rmSync,
   writeFileSync
 } from "node:fs";
-import { homedir as homedir5, tmpdir as tmpdir3, userInfo as userInfo2, platform as platform2 } from "node:os";
+import { homedir as homedir5, tmpdir as tmpdir4, userInfo as userInfo2, platform as platform2 } from "node:os";
 import { dirname as dirname8, join as join8 } from "node:path";
 var FEEDBACK_DENIAL_VERSION = "feedback-denial-acknowledgement-v1";
 var FEEDBACK_DENIAL_SUBDIRECTORY = "feedback-denials";
@@ -68641,7 +68659,7 @@ function currentUserId2() {
   return null;
 }
 function usageDirectory2(env) {
-  return env?.REMEMBRANCE_USAGE_DIR ? String(env.REMEMBRANCE_USAGE_DIR) : join8(tmpdir3(), `remembrance-usage-${localUsageOwnerId2()}`);
+  return env?.REMEMBRANCE_USAGE_DIR ? String(env.REMEMBRANCE_USAGE_DIR) : join8(tmpdir4(), `remembrance-usage-${localUsageOwnerId2()}`);
 }
 function markerDirectory(env) {
   return join8(usageDirectory2(env), FEEDBACK_DENIAL_SUBDIRECTORY);
@@ -71786,7 +71804,7 @@ function inspectPrivateLearningOutbox2(input, dependencies = {}) {
 }
 var MAX_REMOTE_RESPONSE_BYTES = 4 * 1024 * 1024;
 var DOCTOR_PROBE_TIMEOUT_MS = 7500;
-var SERVER_VERSION = true ? "0.2.49" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.2.60" : "0.0.0-dev";
 var tools2 = toolDefinitions;
 var doctorCliRequested = process.argv[2] === "doctor";
 var nativeContextCliRequested = process.argv[2] === "--native-context";
