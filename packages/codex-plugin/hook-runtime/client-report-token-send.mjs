@@ -1,66 +1,44 @@
-// Send time immediately. Request permission only for counts whose time was attached.
+// Sends the times, then counts the tokens of the reports whose time was attached and sends them with the server's grant.
 // No retry, no redirect, nothing written; a failure leaves the time figures alone.
 import process from "node:process";
+import { setTimeout as delay } from "node:timers/promises";
 import {
-  clientTimeDestination,
   hookRegistryHeaders,
-  isUnusableConfigurationSource,
   postClientReportTimes,
   requestHookRegistry,
   resolveApiAccessSnapshot,
-  validClientReportId,
 } from "./hook-core.mjs";
+import { readCodexTurns } from "../scripts/client-token-read.mjs";
+import { removeTokenFolder } from "../scripts/client-token-store.mjs";
 
 const DAY = 86_400_000;
+const LIMIT = 4500;
+const env = process.env;
 const exit = () => process.exit(0);
 const elapsed = () => process.uptime() * 1000;
 const exact = (value, keys) => value && typeof value === "object" && !Array.isArray(value) &&
   Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
-const hex = (value, n) => typeof value === "string" && value.length === n && /^[0-9a-f]+$/.test(value);
 
-function valid(data) {
-  return exact(data, ["dest", "cap_at", "figures"]) && hex(data.dest, 64) && Number.isSafeInteger(data.cap_at) &&
-    data.cap_at >= 0 && Array.isArray(data.figures) && data.figures.length >= 1 && data.figures.length <= 32 &&
-    data.figures.every((f) => exact(f, ["report_id", "total_tokens", "u", "role"]) && validClientReportId(f.report_id) &&
-      Number.isSafeInteger(f.total_tokens) && f.total_tokens >= 1 && f.total_tokens <= 1_000_000_000 &&
-      hex(f.u, 12) && f.role === "m") &&
-    new Set(data.figures.map((f) => f.report_id)).size === data.figures.length;
-}
-
-async function bounded(stream) {
+async function bounded(stream, limit) {
   const chunks = [];
   let size = 0;
   for await (const chunk of stream) {
     size += chunk.length;
-    if (size > 8192) return null;
+    if (size > limit) return null;
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-/** One request with the time sender's headers, after its destination and capability checks; null on any failure. */
-async function send(data, method, payload, timeout, deadline) {
-  const access = resolveApiAccessSnapshot(process.env);
-  const since = Date.now() - data.cap_at;
-  if (isUnusableConfigurationSource(access.credential.source) || data.dest !== clientTimeDestination(access) ||
-      since < 0 || since >= DAY) return null;
-  const { headers } = hookRegistryHeaders(access, "codex", process.env, "@remembrance/codex-plugin");
-  const body = JSON.stringify(payload);
-  const limit = Math.floor(Math.min(timeout, deadline - elapsed()));
-  if (limit <= 0 || Buffer.byteLength(body) > 8192) return null;
-  const response = await requestHookRegistry(fetch, access.apiConfiguration.apiUrl + "/api/v1/agent/client-report-tokens",
-    { method, headers, body, signal: AbortSignal.timeout(limit) });
-  if (!response.ok) return null;
-  const value = await bounded(response.body);
-  return elapsed() < deadline ? value : null;
-}
-
-async function confirm(time) {
+/** The ids of the reports whose time the server has attached; null when its answer is not exactly about these reports. */
+async function attachedTimes(time, access, headers) {
   let reply;
   const ok = await postClientReportTimes(time, {
+    access,
+    headers,
     fetchImpl: async (url, init) => {
       const response = await fetch(url, init);
-      if (response.status === 200 && !response.redirected) reply = await bounded(response.body);
+      if (response.status === 200 && !response.redirected) reply = await bounded(response.body, 8192);
       return response;
     },
   });
@@ -73,48 +51,43 @@ async function confirm(time) {
         !pending.delete(row.report_id)) return null;
     if (row.attached) attached.add(row.report_id);
   }
-  return { attached, deadline: Math.min(4500, elapsed() + 1500) };
+  return attached;
 }
 
-async function exchange(time, confirmation, data) {
-  if (!confirmation || !valid(data) || data.dest !== time.dest || data.cap_at !== time.cap_at) return;
-  const figures = data.figures.filter((f) => confirmation.attached.has(f.report_id));
+async function deliver({ time, calls, path }, settled) {
+  // On Windows each read of the access data takes most of a second, so one read serves all three requests.
+  const access = resolveApiAccessSnapshot(env);
+  const { headers } = hookRegistryHeaders(access, "codex", env, "@remembrance/codex-plugin");
+  const attached = await attachedTimes(time, access, headers);
+  if (!attached || !Array.isArray(calls)) return;
+  const reports = calls.filter((c) => attached.has(c.report_id));
+  if (!reports.length) return;
+  await settled;
+  // This deadline leaves time for the two requests: nothing can interrupt the reader.
+  const counted = readCodexTurns(path, reports, 3000);
+  const figures = reports.flatMap(({ report_id }, i) =>
+    counted[i] ? [{ report_id, ...counted[i], role: "m" }] : []);
   if (!figures.length) return;
-  const report_ids = figures.map((f) => f.report_id);
-  const issued = await send(data, "PUT", { report_ids }, 1500, confirmation.deadline);
-  if (!exact(issued, ["grant"]) || !hex(issued.grant, 32)) return;
-  await send(data, "POST", { grant: issued.grant, figures }, 3000, 4500);
+  const ask = async (method, payload) => {
+    const since = Date.now() - time.cap_at;
+    const body = JSON.stringify(payload);
+    if (since < 0 || since >= DAY || Buffer.byteLength(body) > 8192) return null;
+    const response = await requestHookRegistry(fetch, access.apiConfiguration.apiUrl + "/api/v1/agent/client-report-tokens",
+      { method, headers, body, signal: AbortSignal.timeout(Math.max(1, Math.trunc(LIMIT - elapsed()))) });
+    return response.ok ? bounded(response.body, 8192) : null;
+  };
+  const issued = await ask("PUT", { report_ids: figures.map((f) => f.report_id) });
+  if (exact(issued, ["grant"]) && typeof issued.grant === "string" && /^[0-9a-f]{32}$/.test(issued.grant)) await ask("POST", { grant: issued.grant, figures });
 }
 
-setTimeout(exit, Math.max(0, 4500 - elapsed()));
-// Closing the input window discards only the optional frame, never the time request.
-const inputDeadline = setTimeout(() => process.stdin.destroy(), Math.max(0, 1000 - elapsed()));
-let time;
-let confirmation;
-let counts;
+setTimeout(exit, Math.max(0, LIMIT - elapsed()));
+const inputDeadline = setTimeout(exit, Math.max(0, 1000 - elapsed()));
+// At the end of a turn the last lines may not be in the files yet. This wait runs beside the sending of the times.
+const settled = delay(Math.max(0, 500 - elapsed()));
 try {
-  let buffer = Buffer.alloc(0);
-  let size = 0;
-  for await (const chunk of process.stdin) {
-    if (elapsed() >= 1000) break;
-    size += chunk.length;
-    buffer = Buffer.concat([buffer, chunk.subarray(0, 8192)]);
-    if (!confirmation) {
-      const end = buffer.indexOf(10);
-      if (end >= 0 && end < 8192) {
-        time = JSON.parse(buffer.subarray(0, end).toString("utf8"));
-        confirmation = confirm(time);
-        buffer = buffer.subarray(end + 1);
-      }
-    }
-    if (size > 8192) break;
-  }
-  if (confirmation && size <= 8192 && elapsed() < 1000 && buffer.length && !buffer.includes(10))
-    counts = JSON.parse(buffer.toString("utf8"));
-} catch {} finally {
+  const input = await bounded(process.stdin, 65_536);
   clearTimeout(inputDeadline);
-}
-try {
-  await exchange(time, await confirmation, counts);
+  if (input && elapsed() < 1000) await deliver(input, settled);
 } catch {}
+removeTokenFolder(env);
 exit();

@@ -760,13 +760,13 @@ that Codex records in its session files:
   main conversation, the input and output tokens (cached input and reasoning
   counted once) of the responses that Codex recorded from the prompt that
   started the turn to the report. A report that the plugin had been expecting
-  since an earlier turn counts that turn's responses instead. A turn in which a
-  subagent ran, or whose session file holds a very large record, gets no token
-  count, and neither do reports sent from a subagent.
-- **Totals:** each turn counts once on a usage card. Requests that Codex does
-  not record are not counted, so a count can be lower than the tokens the agent
-  used. When a session file looks incomplete or changed, the report gets no
-  token count.
+  since an earlier turn counts that whole turn instead. A turn in which a
+  subagent or Codex's automatic reviewer worked gets no token count, and
+  neither do reports sent from a subagent.
+- **Totals:** each turn counts once on a usage card, however many reports it
+  sends. Requests that Codex does not record are not counted, so a count can be
+  lower than the tokens the agent used. When a session file looks incomplete or
+  changed, the report gets no token count.
 - **What it reads:** after the turn ends, the current session file, on this
   machine only. Prompts, model text, tool input and output, and file paths are
   never kept or sent.
@@ -774,13 +774,9 @@ that Codex records in its session files:
   configured Remembrance API URL, with the plugin's usual sign-in headers: the
   report ids, then for each report its token count and a short hash that groups
   one turn's reports. A failed request is not retried.
-- **What it keeps on this machine:** a `client-tokens-codex` folder inside the
-  same private usage folder. It holds hashes, flags and times, never token
-  counts, prompts, code, paths or keys, and at most 5,116 bytes per session.
-  Entries older than 30 days are never used. A session's folder is removed
-  once it has not changed for 30 days, or at its next prompt when measurement
-  is off. If the plugin is stopped while it updates a session's folder, that
-  session gets no more token counts and its folder stays until you remove it.
+- **What it keeps on this machine:** nothing beyond the `client-time` folder
+  above. A `client-tokens-codex` folder that an earlier version left there is
+  removed.
 - Counting never blocks or changes your work: if a step fails, the report
   keeps its time and gets no token count.
 

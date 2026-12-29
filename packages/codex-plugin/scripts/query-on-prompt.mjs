@@ -12,14 +12,10 @@
 // instruction; malformed hook input and true no-matches print nothing.
 
 import process from "node:process";
-import { promptTokens } from "./client-token-store.mjs";
 import {
   clientTimeCapabilityFromAnswer,
-  clientTimeDestination,
-  clientTimeIdentity,
   clientTimeRecordPrompt,
   clientTimeSweep,
-  resolveApiAccessSnapshot,
   parseHookInputJson,
   agentLedgerIdFor,
   debugLog,
@@ -109,18 +105,8 @@ async function timePrompt(input, options, entry) {
   try {
     return await queryForPrompt(input, options, timing);
   } finally {
-    let view = null;
-    clientTimeRecordPrompt(input, { ...timing, committed: (committed) => (view = committed) });
+    clientTimeRecordPrompt(input, timing);
     clientTimeSweep(timing);
-    try {
-      if (!input?.agent_id && typeof input?.session_id === "string" && input.session_id) {
-        promptTokens({
-          env: timing.env, sessionId: input.session_id, codex: timing.codexTokens, view,
-          hid: view?.hid ?? clientTimeIdentity(input, "codex"),
-          dest: view?.dest ?? clientTimeDestination(resolveApiAccessSnapshot(timing.env)),
-        });
-      }
-    } catch {}
   }
 }
 
@@ -188,8 +174,7 @@ async function queryForPrompt(input, options, timing) {
   if (result?.token_measurement_answer != null) {
     const answer = result.token_measurement_answer;
     timing.cap = clientTimeCapabilityFromAnswer(answer);
-    timing.codexTokens = answer.enabled === true && Array.isArray(answer.sources) &&
-      answer.sources.includes("client_report_tokens_codex");
+    if (timing.cap.on && answer.sources.includes("client_report_tokens_codex")) timing.cap.tokens = true;
   }
   if (!result) {
     return null;

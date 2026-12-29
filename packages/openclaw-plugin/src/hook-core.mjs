@@ -8799,14 +8799,16 @@ function validClientState(state, dest) {
     state.v === 2 &&
     state.dest === dest &&
     (state.cap === null ||
-      (clientFields(state.cap, ["on", "at"]) &&
+      (clientFields(state.cap, ["on", "at", "tokens"]) &&
         typeof state.cap.on === "boolean" &&
+        (state.cap.tokens === undefined || state.cap.tokens === true) &&
         clientNumber(state.cap.at))) &&
     Array.isArray(state.turns) &&
     state.turns.length <= 16 &&
     state.turns.every(
       (t, i) =>
-        clientFields(t, ["n", "hid", "start", "end", "sent", "cards"]) &&
+        clientFields(t, ["n", "hid", "start", "end", "sent", "cards", "tokens"]) &&
+        (t.tokens === undefined || t.tokens === true) &&
         clientNumber(t.n) &&
         typeof t.hid === "string" &&
         /^[0-9a-f]{32}$/.test(t.hid) &&
@@ -9084,18 +9086,6 @@ function clientTimeTransition(input, role, options, change, sessionHashOverride)
       if (options.send) options.send(data);
       else launchClientTimes(data, env);
     }
-    // After B's commit and sender: a frozen copy of what B just committed.
-    if (typeof options.committed === "function") {
-      try {
-        options.committed(Object.freeze({
-          dest,
-          cap_at: state.cap?.at ?? null,
-          hid: input ? clientTimeIdentity(input, options.host) : null,
-          turns: Object.freeze(state.turns.map((t) => Object.freeze({ hid: t.hid, start: t.start }))),
-          handed: Object.freeze((result.handed ?? []).map(Object.freeze)),
-        }));
-      } catch {}
-    }
     return Boolean(result.recorded);
   } catch {
     return false;
@@ -9109,6 +9099,8 @@ export function clientTimeRecordPrompt(input, options = {}) {
     if (backwards) clearClientTurns(state);
     if (options.cap) state.cap = options.cap;
     if (!state.cap?.on || now - state.cap.at >= CLIENT_DAY) return { remove: true };
+    // Once the server stops taking Codex tokens, the turns so far stay without a figure.
+    if (!state.cap.tokens) for (const t of state.turns) delete t.tokens;
     const hid = clientTimeIdentity(input, options.host);
     if (backwards || taken || !hid || state.turns.some((t) => t.hid === hid)) return;
     const n = (state.turns.at(-1)?.n ?? 0) + 1;
@@ -9120,6 +9112,8 @@ export function clientTimeRecordPrompt(input, options = {}) {
       end: null,
       sent: null,
       cards: {},
+      // Only a turn that begins with this mark can have a Codex token figure.
+      ...(state.cap.tokens ? { tokens: true } : {}),
     });
     pruneClientTurns(state, now);
     while (JSON.stringify(state).length > CLIENT_STATE_LIMIT && state.turns.length) {
@@ -9158,6 +9152,10 @@ export function clientTimeObserveReport(input, options = {}) {
       if (!earlier) return;
       report.def = earlier.n;
     }
+    // Codex counts the main agent's reports only: without the reporting call, a report gets no token figure.
+    if (options.host === "codex" && !sub && typeof input.tool_use_id === "string" && input.tool_use_id &&
+        state.turns.find((t) => t.n === (report.def ?? report.turn)).tokens)
+      report.u = sha256Hex(input.tool_use_id).slice(0, 12);
     state.reports.push(report);
     if (JSON.stringify(state).length > CLIENT_STATE_LIMIT) {
       state.reports.pop();
@@ -9211,13 +9209,14 @@ export function clientTimeEndTurn(input, options = {}) {
     selected.end = now;
     selected.sent = now;
     const result = clientTimeShares(state, now);
-    const handed = result.figures.map(({ report_id }) => {
-      const r = state.reports.find((report) => report.id === report_id);
-      const t = state.turns.find((turn) => turn.n === (r.def ?? r.turn));
-      return { report_id, card: r.card, sub: r.sub, deferred: r.def !== undefined, hid: t.hid, start: t.start };
-    });
+    // Codex counts only turns whose source stayed on, and needs to know when each turn's record began.
+    const calls = options.host !== "codex" ? result.calls : !state.cap.tokens ? [] :
+      result.calls.flatMap((c) => {
+        const turn = state.turns.find((t) => t.hid === c.hid);
+        return turn.tokens ? [{ ...c, start: turn.start }] : [];
+      });
     Object.assign(state, result.state);
-    return { recorded: true, figures: result.figures, calls: result.calls, handed };
+    return { recorded: true, figures: result.figures, calls };
   });
 }
 
