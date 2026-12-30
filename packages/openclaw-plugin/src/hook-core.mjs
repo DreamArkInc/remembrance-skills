@@ -15702,11 +15702,10 @@ const HOOK_EXIT_WARMUP_GRACE_MS = 150;
 export async function writeHookOutputAndExit(text) {
   if (text) await new Promise((resolve) => process.stdout.write(text, resolve));
   await Promise.allSettled(pendingPreferenceWrites);
-  await Promise.race([
-    Promise.allSettled(principalSessionWarmups.values()),
-    new Promise((resolve) => setTimeout(resolve, HOOK_EXIT_WARMUP_GRACE_MS)),
-  ]);
-  process.exit();
+  // Let Node close the last request naturally. Forcing exit from its
+  // callback can crash on Windows. Only a live handle keeps this timer alive.
+  const waitMs = principalSessionWarmups.size ? HOOK_EXIT_WARMUP_GRACE_MS : 500;
+  setTimeout(() => process.exit(), waitMs).unref();
 }
 
 // A hook script runs its main() only when Node started it, not when a test or
