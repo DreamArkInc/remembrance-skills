@@ -21,6 +21,7 @@
 // organization key). Query failures inject a bounded direct-query recovery
 // instruction and still exit 0.
 
+import { resetFeedback } from "./hold-feedback.mjs";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -211,6 +212,7 @@ async function queryForPrompt(input, options, timing) {
     debugLog(env, "skip", { reason: "host_notification" }, options);
     return null;
   }
+  resetFeedback(input, env);
   const recordPrompt = options.recordUserPrompt ?? recordUserPrompt;
   recordPrompt(agentLedgerIdFor(input), env);
   await capturePrivateSkillNativeUserPrompt(prompt, {

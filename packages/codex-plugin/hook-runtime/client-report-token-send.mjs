@@ -81,13 +81,14 @@ async function deliver({ time, calls, path }, settled) {
 }
 
 setTimeout(exit, Math.max(0, LIMIT - elapsed()));
-const inputDeadline = setTimeout(exit, Math.max(0, 1000 - elapsed()));
+// The wait for the input starts here, so a slow start of Node does not use it up.
+const inputDeadline = setTimeout(exit, 1000);
 // At the end of a turn the last lines may not be in the files yet. This wait runs beside the sending of the times.
 const settled = delay(Math.max(0, 500 - elapsed()));
 try {
   const input = await bounded(process.stdin, 65_536);
   clearTimeout(inputDeadline);
-  if (input && elapsed() < 1000) await deliver(input, settled);
+  if (input) await deliver(input, settled);
 } catch {}
 removeTokenFolder(env);
 exit();

@@ -29,16 +29,26 @@ unavailable.
 
 ## Install from ClawHub
 
+[OpenClaw setup guide](https://remembrance.dev/docs/remembrancer?utm_source=clawhub&utm_medium=listing&utm_campaign=openclaw_plugin#opt-plugin-openclaw)
+
 ```bash
 command -v openclaw >/dev/null || { echo 'Needs the OpenClaw CLI on PATH. Install it, then run this again.' >&2; false; } &&
 openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities
 openclaw remembrance setup
 ```
 
+If OpenClaw does not recognize `--accept-capabilities` (versions before
+2026.8.1), run the commands again without that option.
+
 The setup command preserves existing OpenClaw settings, enables the required
 conversation-hook permission, and registers this installed package's bundled
 local MCP server by its absolute path. It does not copy your organization key
 into OpenClaw config.
+
+After setup, restart OpenClaw and run the connection checks below. For a first
+task, try asking your agent which
+[keyboard checks](https://remembrance.dev/skills/web-ui-ux-qa?utm_source=clawhub&utm_medium=listing&utm_campaign=openclaw_plugin)
+to run on a form. When you add a field, ask again: the focus order can change.
 
 **Node.js runtime.** `openclaw remembrance setup` registers the bundled MCP
 server under the absolute Node.js that runs OpenClaw, so the gateway's PATH does
@@ -119,11 +129,13 @@ conversation-access setting in `~/.openclaw/openclaw.json` is:
 }
 ```
 
+### Restart and check the connection
+
 Restart OpenClaw after setup or key changes, then verify both surfaces:
 
 ```bash
 openclaw plugins inspect remembrance --runtime --json
-openclaw mcp doctor remembrance --probe
+openclaw mcp doctor remembrance
 ```
 
 Then run Remembrance MCP `run_connection_doctor` and require
@@ -136,7 +148,8 @@ probe; those do not test the bundled plugin process.
 
 When the plugin runtime starts, it performs a bounded, credential-free release
 check. If a newer verified version exists, the agent asks before running
-`openclaw plugins update remembrance --accept-capabilities` and `openclaw remembrance setup`, then
+`openclaw plugins update remembrance --accept-capabilities` (without that option before OpenClaw
+2026.8.1) and `openclaw remembrance setup`, then
 tells the user to restart the Gateway unless the managed reload already did so
 and to begin a new session. Remembrance never updates silently. OpenClaw is
 advertised only after that exact version is publicly installable from ClawHub;
@@ -226,12 +239,12 @@ tool profile: `minimal` hides MCP tools, while
 organization tool list in
 `skills/remembrancer/references/remembrance-setup.md` or the live guide at
 <https://remembrance.dev/docs/remembrancer#private-repository-policy>, then
-verify both the live plugin and MCP connection:
+verify the live plugin and the saved MCP entry:
 
 ```bash
 openclaw plugins inspect remembrance --runtime --json
 openclaw mcp status --verbose
-openclaw mcp doctor remembrance --probe
+openclaw mcp doctor remembrance
 ```
 
 On OpenClaw 2026.7.1-2, a restrictive parent tool allowlist can omit MCP tools

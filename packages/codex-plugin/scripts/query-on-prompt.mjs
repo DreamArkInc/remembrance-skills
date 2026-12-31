@@ -11,12 +11,17 @@
 // expected shape. Query failures remain fail-open but inject a bounded recovery
 // instruction; malformed hook input and true no-matches print nothing.
 
+import { realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
+import { codexAutoQuery } from "./codex-auto-query.mjs";
 import {
   clientTimeCapabilityFromAnswer,
   clientTimeRecordPrompt,
   clientTimeSweep,
   parseHookInputJson,
+  readCodexMcpConfig,
   agentLedgerIdFor,
   debugLog,
   foldTurnLedgerIntoSession,
@@ -68,6 +73,11 @@ export function codexHostedMcpCredentialSplitNotice(env = process.env) {
     return null;
   }
 
+  const keyless = keylessEntryNotice(env);
+  if (keyless) {
+    return keyless;
+  }
+
   const expectedEnv = registration.credentialEnvVars[0] ?? null;
   const diagnosis = expectedEnv
     ? configuredValues.length > 0
@@ -87,6 +97,64 @@ export function codexHostedMcpCredentialSplitNotice(env = process.env) {
     `Desktop fix: launchctl setenv ${remediationEnv} \"<same organization key>\". Terminal fix: export ${remediationEnv}=\"<same organization key>\" before launch.`,
     "Fully quit and reopen Codex, then run run_connection_doctor. A host-policy denial occurs before Remembrance and is not a Remembrance rejection.",
   ].join("\n");
+}
+
+// Codex keeps a hosted entry named "remembrance" and never starts the plugin's
+// server of the same name. REMEMBRANCE_API_KEY cannot repair an entry that has
+// no line to read it. The notice explains this and gives no repair steps: one
+// entry can serve many folders, and nobody can check them all from this one.
+//
+// Codex merges the project's file with the user's. When this reader finds a key
+// line or a local server in either one, or the file is empty for a moment while
+// it is saved, this returns null and the warning below stays as it is. Codex
+// reads more notations and folders than this reader, so the text says "if".
+export function keylessEntryNotice(env) {
+  const active = readCodexMcpConfig(env);
+  const userFile =
+    stringOrNull(env.REMEMBRANCE_CODEX_CONFIG_PATH) ??
+    join(
+      stringOrNull(env.CODEX_HOME) ?? join(homedir(), ".codex"),
+      "config.toml",
+    );
+  const user = readCodexMcpConfig({
+    ...env,
+    REMEMBRANCE_CODEX_CONFIG_PATH: userFile,
+  });
+  const entries = [active, user].filter(Boolean);
+  if (
+    !active ||
+    !entries.some((entry) => entry.url) ||
+    entries.some(
+      (entry) =>
+        entry.command ||
+        entry.hasStaticCredential ||
+        entry.credentialEnvVars.length > 0,
+    )
+  ) {
+    return null;
+  }
+
+  const place = [
+    user && "the user's Codex config.toml",
+    // In the home folder the "project" file is the user's own file.
+    !isSameFile(active.path, userFile) && "this project's .codex/config.toml",
+  ]
+    .filter(Boolean)
+    .join(" and ");
+  return [
+    "Remembrance connection health warning:",
+    `If Codex loads the hosted entry [mcp_servers.remembrance] in ${place}, the plugin's own server does not start even when the entry is switched off, and if the combined settings have no key mapping or other credential, setting REMEMBRANCE_API_KEY alone cannot give the tools access to private skills even though this hook has a key. If they map the key to a variable, set that variable where Codex starts.`,
+    "Tell the user once and name the file. Change no Codex setting for this on your own: other projects can depend on the same entry. The user decides. Before any repair, read https://github.com/DreamArkInc/remembrance-skills#codex--remote-mcp-fallback",
+  ].join("\n");
+}
+
+// `native` also settles links and, on Windows, the letter case of a path.
+export function isSameFile(a, b, realpath = realpathSync.native) {
+  try {
+    return realpath(a) === realpath(b);
+  } catch {
+    return false;
+  }
 }
 
 function stringOrNull(value) {
@@ -112,6 +180,7 @@ async function timePrompt(input, options, entry) {
 
 async function queryForPrompt(input, options, timing) {
   const env = options.env ?? process.env;
+  const search = codexAutoQuery(env, options.fetchImpl);
   const credential = resolveApiCredential(env);
   const sessionId = sessionIdFor(input);
   // Usage and debts belong to the agent that received the context; health,
@@ -161,8 +230,8 @@ async function queryForPrompt(input, options, timing) {
   ].filter(Boolean);
   const result = await runPromptHook(prompt, {
     ...HOOK_CONTEXT_BUDGETS.codex,
-    env,
-    fetchImpl: options.fetchImpl ?? fetch,
+    env: search.env,
+    fetchImpl: search.fetchImpl,
     includeSharedConfigCredentialNotice: false,
     contextAdditions: notices,
     projectPath: input?.cwd ?? null,
@@ -176,7 +245,7 @@ async function queryForPrompt(input, options, timing) {
     timing.cap = clientTimeCapabilityFromAnswer(answer);
     if (timing.cap.on && answer.sources.includes("client_report_tokens_codex")) timing.cap.tokens = true;
   }
-  if (!result) {
+  if (!result || !search.allowed()) {
     return null;
   }
   // A context that holds only the preference snapshot records nothing.

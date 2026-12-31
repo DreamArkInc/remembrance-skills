@@ -273,6 +273,7 @@ const MAX_PRIVATE_SKILL_ENVELOPE_BYTES = 4 * 1024 * 1024;
 const principalSessionWarmups = new Map();
 // Warm-up keys whose last warm-up in this process hit its time bound.
 const principalSessionWarmupTimeouts = new Set();
+const principalSessionWarmupControllers = new Set();
 export const HOST_POLICY_ALERT_TEXT =
   "The host blocked this Remembrance action. Do not treat it as submitted. Earlier successful actions are unaffected; querying remains available.";
 export const PRIVATE_LESSON_HOST_POLICY_ALERT_TEXT =
@@ -350,7 +351,7 @@ printf 'Using Codex CLI: %s\\n' "$CODEX_CLI" >&2
     update:
       "Ask the user for permission to update Remembrance. If approved, run the bundled Codex update command exactly as shown.",
     restart:
-      "After it succeeds, tell the user to fully quit and reopen Codex. The current process remains on the installed version until restart.",
+      "After it succeeds, tell the user to open the Codex CLI that ran the update in a terminal, by its full path, and to review the Remembrance hooks if Codex asks: an update can put them on hold. Then tell the user to fully quit and reopen Codex. The current process remains on the installed version until restart.",
   },
   claude_code: {
     command:
@@ -358,7 +359,7 @@ printf 'Using Codex CLI: %s\\n' "$CODEX_CLI" >&2
     update:
       "Ask the user for permission to update Remembrance. If approved, run the bundled Claude Code update command exactly as shown.",
     restart:
-      "After it succeeds, tell the user to run /reload-plugins or fully quit and reopen Claude Code. The current plugin process remains on the installed version until reload or restart.",
+      "After it succeeds, tell the user to run /reload-plugins or fully quit and reopen Claude Code. The current plugin process remains on the installed version until reload or restart. Once after the update, you may tell the user that Claude Code can do this by itself: type /plugin marketplace, choose remembrance, then \"Turn on auto-update\". New versions then start without a question. The choice is the user's: never turn it on for them.",
   },
   cursor: {
     command: null,
@@ -370,7 +371,7 @@ printf 'Using Codex CLI: %s\\n' "$CODEX_CLI" >&2
   openclaw: {
     command: "openclaw plugins update remembrance --accept-capabilities\nopenclaw remembrance setup",
     update:
-      "Ask the user for permission to update Remembrance. If approved, run the bundled OpenClaw update and setup commands exactly as shown.",
+      "Ask the user for permission to update Remembrance. If approved, run the bundled OpenClaw update and setup commands exactly as shown. If OpenClaw does not recognize --accept-capabilities (versions before 2026.8.1), run the commands again without that option.",
     restart:
       "After they succeed, tell the user to restart the OpenClaw Gateway unless its managed reload already restarted it, then begin a new agent session.",
   },
@@ -384,14 +385,14 @@ printf 'Using Codex CLI: %s\\n' "$CODEX_CLI" >&2
   opencode: {
     command: "npx -y @remembrance-ai/opencode-plugin@latest setup",
     update:
-      "Ask the user for permission to update Remembrance. If approved, run the bundled opencode setup command exactly as shown.",
+      "Ask the user for permission to update Remembrance. If this project's own opencode.json or opencode.jsonc names a Remembrance version, do not run the command: it would add a personal copy, and this project would keep its version. Tell the user that the project sets the version. Otherwise, if approved, run the bundled opencode setup command exactly as shown.",
     restart:
       "After it succeeds, tell the user to fully quit and reopen opencode. The current process remains on the installed version until restart.",
   },
   pi: {
-    command: "pi install npm:@remembrance-ai/pi-plugin@latest",
+    command: "pi update npm:@remembrance-ai/pi-plugin",
     update:
-      "Ask the user for permission to update Remembrance. If approved, run the bundled Pi update command exactly as shown.",
+      "Ask the user for permission to update Remembrance. If approved, run the bundled Pi update command exactly as shown, in this project. If Pi answers that the package is already up to date, run \"pi list\". A version number after the package name is a fixed version: it stays, so tell the user. Without a number, only the restart is left. Change a fixed version or install another copy only when the user asks for it.",
     restart:
       "After it succeeds, tell the user to run /reload or restart Pi. The current extension remains on the installed version until reload or restart.",
   },
@@ -512,8 +513,9 @@ const SECRET_PATTERNS = [
   /\b(?:aws_secret_access_key|aws_secret_key|secret_access_key)\s*[:=]\s*["']?[A-Za-z0-9/+=]{32,}["']?/gi,
   /\b(password|secret|token|api[_-]?key)\s*[:=]\s*["']?[^"'\s]+/gi,
   /\b(?:mongodb(?:\+srv)?|redis(?:s)?|postgres(?:ql)?):\/\/[^\s"'<>]+/gi,
-  /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+)[^\s)"']*/gi,
-  /\bhttps?:\/\/[^/\s)"']*(?:\.internal|\.local|\.corp|\.onion)(?::\d+)?[^\s)"']*/gi,
+  /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|(?:10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+)(?!\d))(?![A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9])[^\s)"']*/gi,
+  /\bhttps?:\/\/[^/\s)"']*(?:\.internal|\.local|\.corp|\.onion)(?![A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9])(?::\d+)?[^\s)"']*/gi,
+  /\bhttps?:\/\/[^:/?#\s"'<>]+:[^@/?#\s"'<>]+@[^\s"'<>]+/gi,
 ];
 
 // --- Trigger heuristic -------------------------------------------------------
@@ -862,7 +864,12 @@ export function isContextualContinuationPrompt(prompt) {
 // --- Redaction ---------------------------------------------------------------
 
 export function redactPrompt(prompt) {
-  let redacted = userPromptOutsideHostNotifications(prompt) ?? "";
+  return redactSecrets(userPromptOutsideHostNotifications(prompt) ?? "");
+}
+
+/** The pattern replacement alone, for text no host has wrapped. */
+export function redactSecrets(text) {
+  let redacted = text;
   for (const pattern of SECRET_PATTERNS) {
     redacted = redacted.replace(pattern, (match, prefix) => {
       if (typeof prefix === "string" && /^Bearer\s+/i.test(prefix)) {
@@ -1117,10 +1124,33 @@ function afterPastedBlock(text) {
   return text;
 }
 
+// A Paperclip wake opens with Paperclip's own text (paperclipai 2026.1023.0,
+// @paperclipai/adapter-utils dist/server-utils.js): its heading (:1505,
+// :1521) and, below it, its issue line "- issue: <identifier> <title>"
+// (:1463) mark a wake. The task's words are the issue title.
+const PAPERCLIP_WAKE_HEADING = /^## Paperclip (?:Wake Payload|Resume Delta)$/mu;
+const PAPERCLIP_ISSUE_LINE = /^- issue: \S+(?: (.*))?$/mu;
+
+// A Paperclip wake's issue title ("" when untitled), else undefined.
+function paperclipWakeTitle(text) {
+  const heading = PAPERCLIP_WAKE_HEADING.exec(text);
+  const issue = heading && PAPERCLIP_ISSUE_LINE.exec(text.slice(heading.index));
+  return issue ? (issue[1] ?? "").trim() : undefined;
+}
+
+function capSearchText(text) {
+  return text.length <= SEARCH_TEXT_MAX_CHARS
+    ? text
+    : `${text.slice(0, SEARCH_TEXT_MAX_CHARS - 3).trim()}...`;
+}
+
 // `head` is the 0.2.33 search text, the prompt's first 1,200 characters. A
 // prompt that opens with a pasted block keeps it: the block's first sentences
-// would hold no word of the request after it.
+// would hold no word of the request after it. A Paperclip wake searches by its
+// issue title.
 function searchSummary(redacted, head) {
+  const title = paperclipWakeTitle(redacted);
+  if (title) return capSearchText(title);
   if (redacted.length <= SEARCH_TEXT_WHOLE_MAX_CHARS) return redacted;
   if (afterPastedBlock(redacted) !== redacted) return head;
   let summary = "";
@@ -1128,10 +1158,7 @@ function searchSummary(redacted, head) {
     summary += sentence;
     if (summary.trim().length >= SEARCH_TEXT_MIN_CHARS) break;
   }
-  const text = (summary || redacted).trim();
-  return text.length <= SEARCH_TEXT_MAX_CHARS
-    ? text
-    : `${text.slice(0, SEARCH_TEXT_MAX_CHARS - 3).trim()}...`;
+  return capSearchText((summary || redacted).trim());
 }
 
 // `options.projectKeyFallback: false` is projectKeyForHook's `fallback`.
@@ -7008,13 +7035,10 @@ export function observeSuccessfulCompletionTool(
     if (Array.isArray(body?.skills) || Array.isArray(body?.resources)) {
       closeCurrentTask(sessionId, env);
     }
-    const obligation = recordQueryFeedbackObligation(
-      sessionId,
-      response,
-      env,
-      engagementCount,
-    );
-    if (obligation) opened.push(obligation);
+    if (queryResponseHasMatches(response)) {
+      const obligation = recordQueryFeedbackObligation(sessionId, response, env, engagementCount);
+      if (obligation) opened.push(obligation);
+    }
   } else if (tool === "invoke_skill") {
     const selection = directSelectionFromResponse(response);
     // A session-scoped skill is still in use when a turn ends; see decideStop.
@@ -7040,6 +7064,9 @@ export function observeSuccessfulCompletionTool(
         query_id: input.query_id,
         result_id: input.result_id,
         skill_slug: input.slug,
+        // Only the server knows whether it would accept feedback.
+        feedback_available:
+          responseBodyFromToolResponse(response)?.feedback?.available !== false,
       },
       env,
       engagementCount,
@@ -7983,6 +8010,8 @@ export function responseBodyFromToolResponse(value, depth = 0) {
     typeof value.draft_id === "string" ||
     typeof value.private_skills?.selected_draft?.draft_id === "string" ||
     value.selection_mode === "explicit" ||
+    // A skill or resource read whose feedback the server would refuse.
+    value.feedback?.available === false ||
     (value.next_step && typeof value.next_step === "object") ||
     Array.isArray(value.skills) ||
     Array.isArray(value.resources)
@@ -11797,6 +11826,7 @@ async function warmPrincipalSessionUncached(
   env,
 ) {
   const controller = new AbortController();
+  principalSessionWarmupControllers.add(controller);
   // Set when the registry's last answer, below 500, brought no session;
   // never for a server error, a busy registry (408 or 429) or a failure
   // without an answer.
@@ -11927,6 +11957,7 @@ async function warmPrincipalSessionUncached(
     return await Promise.race([operation, deadline]);
   } finally {
     clearTimeout(timeout);
+    principalSessionWarmupControllers.delete(controller);
     // Settled within its bound, with a session or without one for good: no
     // session is pending any more, so an earlier timeout's mark ends. The
     // latest outcome replaces an earlier refusal; one past its bound had no
@@ -13214,11 +13245,13 @@ function clientUpdatePath(surface, env = process.env) {
 
 // Bounded GET for hook-time registry reads. Resolves to { status, body }, where
 // body is the parsed JSON of a 2xx response of at most maxBytes and otherwise
-// null, or to null when the request fails, times out, or returns invalid JSON.
+// null, or to null when the request fails, times out, or returns invalid JSON;
+// then onFailure, when given, learns "timeout", "invalid_answer" (invalid JSON
+// or a refused redirect) or "network".
 async function getBoundedJson(
   fetchImpl,
   url,
-  { headers, timeoutMs, maxBytes },
+  { headers, timeoutMs, maxBytes, onFailure },
 ) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -13234,10 +13267,21 @@ async function getBoundedJson(
       body:
         Buffer.byteLength(text, "utf8") > maxBytes ? null : JSON.parse(text),
     };
-  } catch {
+  } catch (error) {
+    const name = errorName(error);
+    onFailure?.(
+      name === "AbortError"
+        ? "timeout"
+        : name === "SyntaxError" || name === "HookRegistryRedirectError"
+          ? "invalid_answer"
+          : "network",
+    );
     return null;
   } finally {
     clearTimeout(timer);
+    // Ends an answer that no path read to its end (a non-2xx status or a
+    // refused redirect), so an unfinished body cannot keep the process alive.
+    controller.abort();
   }
 }
 
@@ -13518,9 +13562,21 @@ function compareStableClientVersions(left, right) {
 // fetched on this machine is kept too, so a start whose request fails or is
 // slow loads that list for the same credential instead of none.
 const SESSION_SKILLS_CONTRACT_VERSION = "session-skills-v1";
-const SESSION_SKILLS_UNCONFIRMED =
-  "Remembrance could not confirm this organization's session skills at start, so none were loaded. Say so in one line and continue; a new session retries.";
-const SESSION_SKILLS_TIMEOUT_MS = 1200;
+const SESSION_SKILLS_UNCONFIRMED_FIRST =
+  "Remembrance could not confirm this organization's session skills at start, so none were loaded.";
+const SESSION_SKILLS_UNCONFIRMED_LAST =
+  "Say so in one line and continue; a new session retries.";
+const SESSION_SKILLS_CAUSES = {
+  timeout: "The registry did not answer within the 4-second start limit.",
+  network: "The registry could not be reached from this machine.",
+  invalid_answer: "The registry's answer was not a valid session-skills list.",
+};
+const SESSION_SKILLS_TIMEOUT_MS = 3000;
+// The whole step, retry included. Cursor stops its sessionStart hook at 5 s.
+const SESSION_SKILLS_BUDGET_MS = 4000;
+const SESSION_SKILLS_RETRY_MIN_MS = 1000;
+// How late a timer may fire without costing the retry.
+const SESSION_SKILLS_TIMER_LATE_MS = 50;
 const SESSION_SKILLS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 // Five entries of at most 200-character slugs and 128-character version ids
 // keep the directive under 3,000 characters; the hook-core tests pin that, and
@@ -13565,7 +13621,15 @@ function sanitizeSessionSkills(value) {
 // registry refuses the credential (401 or 403), or null when the feature is
 // off, the configuration is anonymous or unusable, or the request fails in any
 // other way, including an older server's 404. Never throws.
-export async function fetchSessionSkills(
+export async function fetchSessionSkills(options = {}, env = process.env) {
+  return (await sessionSkillsFetch(options, env)).skills;
+}
+
+// One request, and one retry after a timeout, a network error or an HTTP 5xx
+// while at least SESSION_SKILLS_RETRY_MIN_MS of the step remains. A failure
+// carries its cause: timeout, network, http_status (with status), or
+// invalid_answer.
+async function sessionSkillsFetch(
   {
     fetchImpl = fetch,
     timeoutMs = SESSION_SKILLS_TIMEOUT_MS,
@@ -13574,22 +13638,80 @@ export async function fetchSessionSkills(
   env = process.env,
 ) {
   const access = apiAccess ?? sessionSkillsAccess(env);
-  if (!access) return null;
-  const response = await getBoundedJson(
-    fetchImpl,
-    `${access.apiConfiguration.apiUrl}/api/v1/agent/session-skills`,
-    {
-      headers: principalRequestHeaders(access),
-      timeoutMs,
-      maxBytes: MAX_SESSION_SKILLS_BYTES,
-    },
-  );
-  if (response?.status === 401 || response?.status === 403) return [];
-  const body = response?.body;
-  if (body?.contract_version !== SESSION_SKILLS_CONTRACT_VERSION) return null;
-  return body.available === true
-    ? sanitizeSessionSkills(body.session_skills)
-    : [];
+  if (!access) return { skills: null, failure: null };
+  // One reading serves the deadline and the first attempt's start.
+  let startedAt = Date.now();
+  const deadline = startedAt + SESSION_SKILLS_BUDGET_MS;
+  let failure = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let cause = null;
+    const attemptTimeoutMs = Math.min(timeoutMs, deadline - startedAt);
+    const response = await getBoundedJson(
+      fetchImpl,
+      `${access.apiConfiguration.apiUrl}/api/v1/agent/session-skills`,
+      {
+        headers: principalRequestHeaders(access),
+        timeoutMs: attemptTimeoutMs,
+        maxBytes: MAX_SESSION_SKILLS_BYTES,
+        onFailure: (reported) => {
+          cause = reported;
+        },
+      },
+    );
+    if (response?.status === 401 || response?.status === 403) {
+      return { skills: [], failure: null };
+    }
+    const body = response?.body;
+    if (body?.contract_version === SESSION_SKILLS_CONTRACT_VERSION) {
+      return {
+        skills:
+          body.available === true
+            ? sanitizeSessionSkills(body.session_skills)
+            : [],
+        failure: null,
+      };
+    }
+    const status = response?.status;
+    failure =
+      Number.isInteger(status) && (status < 200 || status > 299)
+        ? { cause: "http_status", status }
+        : { cause: cause ?? "invalid_answer" };
+    const retryable =
+      failure.cause === "timeout" ||
+      failure.cause === "network" ||
+      (status >= 500 && status <= 599);
+    // A timed-out attempt used exactly its limit; its timer may fire a few
+    // milliseconds late, which must not cost the retry.
+    const endedAt =
+      failure.cause === "timeout" ? startedAt + attemptTimeoutMs : Date.now();
+    if (!retryable || deadline - endedAt < SESSION_SKILLS_RETRY_MIN_MS) break;
+    // The retry starts now: a stalled process or a late timer may have used
+    // more of the step than the attempt's own limit.
+    startedAt = Date.now();
+    if (
+      deadline - startedAt <
+      SESSION_SKILLS_RETRY_MIN_MS - SESSION_SKILLS_TIMER_LATE_MS
+    ) {
+      break;
+    }
+  }
+  return { skills: null, failure };
+}
+
+// Only fixed sentences and an integer status: never a URL, key, error message
+// or server body.
+function sessionSkillsUnconfirmed(failure) {
+  const cause =
+    failure?.cause === "http_status"
+      ? `The registry answered HTTP ${failure.status}.`
+      : SESSION_SKILLS_CAUSES[failure?.cause];
+  return [
+    SESSION_SKILLS_UNCONFIRMED_FIRST,
+    cause,
+    SESSION_SKILLS_UNCONFIRMED_LAST,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 function sessionSkillsCachePath(nativeSessionId, env) {
@@ -13693,11 +13815,12 @@ export async function sessionSkillsDirective(
     .trim()
     .toLowerCase();
   let skills = null;
+  let failure = null;
   if (start !== "compact") {
-    skills = await fetchSessionSkills(
+    ({ skills, failure } = await sessionSkillsFetch(
       { fetchImpl, timeoutMs, apiAccess: access },
       env,
-    );
+    ));
     if (skills && path) {
       const record = JSON.stringify({
         fetched_at: new Date(now).toISOString(),
@@ -13714,7 +13837,7 @@ export async function sessionSkillsDirective(
   if (!skills && lastPath) {
     skills = readSessionSkillsCache(lastPath, digest, now);
   }
-  if (!skills && start !== "compact") return SESSION_SKILLS_UNCONFIRMED;
+  if (!skills && start !== "compact") return sessionSkillsUnconfirmed(failure);
   return skills ? formatSessionSkillsDirective(sessionId, skills) : null;
 }
 
@@ -15707,10 +15830,13 @@ const HOOK_EXIT_WARMUP_GRACE_MS = 150;
 export async function writeHookOutputAndExit(text) {
   if (text) await new Promise((resolve) => process.stdout.write(text, resolve));
   await Promise.allSettled(pendingPreferenceWrites);
-  // Let Node close the last request naturally. Forcing exit from its
-  // callback can crash on Windows. Only a live handle keeps this timer alive.
-  const waitMs = principalSessionWarmups.size ? HOOK_EXIT_WARMUP_GRACE_MS : 500;
-  setTimeout(() => process.exit(), waitMs).unref();
+  // Let Node close the last request naturally, also a warm-up's: forcing exit
+  // on an open request can crash on Windows. Only a live handle keeps these
+  // timers alive.
+  setTimeout(() => {
+    for (const controller of principalSessionWarmupControllers) controller.abort();
+  }, HOOK_EXIT_WARMUP_GRACE_MS).unref();
+  setTimeout(() => process.exit(), 500).unref();
 }
 
 // A hook script runs its main() only when Node started it, not when a test or

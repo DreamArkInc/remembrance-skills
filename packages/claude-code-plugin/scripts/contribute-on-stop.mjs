@@ -43,6 +43,7 @@
 // SubagentStart, so that the subagent's task prompt is not taken for the
 // user's (recordSubagentStart).
 
+import { claimFeedback } from "./hold-feedback.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -370,6 +371,11 @@ async function decideStopHook(input, options) {
     );
   }
   const decision = decideContribution(input, options);
+  const held = claimFeedback(input, env, !decision.allow);
+  const retry = "Make each Remembrance call held for the answer exactly once now. Respect any refusal and never retry it. The user already has the complete answer. After the tool result, return an empty final message (zero characters). Do not repeat the answer or send any acknowledgment, status or summary.";
+  if (held && decision.allow) {
+    return { allow: false, why: "held_feedback", output: { decision: "block", reason: retry } };
+  }
   if (decision.allow) {
     transferSubagentObligations(input, env);
     return { allow: true, why: decision.why };
@@ -392,7 +398,7 @@ async function decideStopHook(input, options) {
       // The host keeps the answer that triggered this Stop on screen; a
       // subagent's report must still reach its caller after the cleanup.
       reason: completionContinuationReason(
-        decision.reason,
+        held ? decision.reason + "\n" + retry : decision.reason,
         input,
         env,
         subagent ? { subagent: true } : { answerShown: true },

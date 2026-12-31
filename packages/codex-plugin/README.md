@@ -465,15 +465,19 @@ For managed Codex, configure both policy layers before rollout:
 
 - in `requirements.toml`, restrict the marketplace source to the Remembrance
   repository. Never give the bundled local server the hosted URL as its
-  identity: Codex matches a stdio server by its command (`sh`) and disables a
-  server whose identity does not match an approved entry. That match never
+  identity: Codex matches a stdio server by its command
+  (`./scripts/node-launcher`) and disables a server whose identity does
+  not match an approved entry. That match never
   covers the plugin's files (the structured identity form adds the arguments,
   never the working directory or environment), so another local server with
   the same name and identity, such as one a user adds to their own
   `config.toml`, can pass it too; the marketplace source restriction is what
-  limits where the plugin itself comes from. OpenAI's documentation does not
-  say whether a plugin's bundled server is checked against plugin-scoped or
-  top-level `mcp_servers` entries;
+  limits where the plugin itself comes from. Put the entry in
+  `[plugins."remembrance@remembrance".mcp_servers.remembrance]` in
+  `requirements.toml`. On Linux and Windows, Codex 0.179.0 and 0.180.0 checked
+  the plugin's server against that table. On Linux, a top-level
+  `[mcp_servers.remembrance]` entry alone left the plugin's server enabled even
+  when it named `sh`;
 - in managed config, set `enabled_tools` to the bounded organization tool set
   in the bundled setup reference and use
   `default_tools_approval_mode = "writes"`. That mode asks before every call of
@@ -662,10 +666,41 @@ text is not persisted or sent automatically. On a query hit it prints the
 wrapped hook output
 `{"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "..."}}`
 (the same shape Claude Code requires) so Codex injects the matching
-skills/resources. It is enabled by default; set
-`REMEMBRANCE_AUTO_QUERY=0` to disable network auto-query. The v0.1 heuristic is
-English-first, so multilingual workflows should call `query_skills` explicitly
-when useful.
+skills/resources. Search is on by default. The v0.1 heuristic is English-first,
+so multilingual workflows should call `query_skills` explicitly when useful.
+
+### Turn automatic search off or on in Codex
+
+In Codex, prefer `npx --yes @remembrance-ai/mcp-server configure --codex-auto-query off` (or `on`) to shell flags. With search off, session skills can load and agents can request searches and preferences.
+
+First update the plugin, approve its hooks and fully restart Codex. The command
+alone cannot change older hooks. With the updated hooks active, run one of these
+commands in a terminal. On Windows, use `npx.cmd` in place of `npx`.
+
+```sh
+npx --yes @remembrance-ai/mcp-server configure --codex-auto-query off
+npx --yes @remembrance-ai/mcp-server configure --codex-auto-query on
+```
+
+The choice applies to Codex sessions in your user home, including open sessions,
+from the next prompt or start. A request already sent cannot be recalled.
+Saving `off` stops automatic searches and new preference snapshots, including
+cached copies, and stops automatic saving of preferences you state in a prompt.
+Startup sign-in and version checks can still run without task
+text. Session skills can still load. An agent can still request searches or
+preferences through tools.
+
+Saving `on` clears the saved restriction. If the hooks inherited
+`REMEMBRANCE_AUTO_QUERY` set to `0`, `false` or `no`, remove that setting from
+your shell and its startup files, then fully quit and restart Codex, including
+its background server. Downgrading to a plugin without this switch restores
+the older behavior and ignores the saved choice.
+
+If the command cannot save your choice or the hooks cannot verify it, remove
+`~/.remembrance-codex/auto-query.json` and run the command again (automatic
+search is on while the file is missing).
+
+### Preference snapshots
 
 With an organization credential, the hooks also give the agent your working
 preferences for the session's project as a text snapshot: `SessionStart` at
@@ -680,7 +715,7 @@ and opens with the `get_effective_preferences` call that fetches the rest. A
 preference changed during a turn applies from the next prompt. When the live
 read fails, a hook may show its saved copy for the same identity and project,
 at most 7 days old, marked incomplete with the call that recovers it.
-`REMEMBRANCE_AUTO_QUERY=0` stops the snapshots together with the search.
+Use the saved `off` command above to stop both snapshots and automatic search.
 
 The `Stop` (completion) hook is a silent recovery checkpoint. When the session
 used Remembrance or an eligible task missed a query, it records bounded pending
@@ -907,6 +942,10 @@ If MCP tools are unavailable, use the REST contract from
 
 ## Environment
 
+The ordinary Codex screen can keep environment variables from an earlier start,
+including `REMEMBRANCE_AUTO_CONTRIBUTE` and `REMEMBRANCE_UNATTENDED`, so rely
+on a variable set for one launch only with `codex exec` or `codex --no-daemon`.
+
 - `REMEMBRANCE_API_URL`: API origin. Defaults to `https://remembrance.dev`.
 - `REMEMBRANCE_API_KEY`: optional org API key.
 - `REMEMBRANCE_API_KEY_ORIGIN`: bind an environment key to an exact custom API
@@ -919,7 +958,9 @@ If MCP tools are unavailable, use the REST contract from
   config. The packaged plugin does not need it.
 - `REMEMBRANCE_HEALTH_REPORTING=0`: disables bounded degraded-activation
   reporting. Local health status remains available.
-- `REMEMBRANCE_AUTO_QUERY=0`: disables the prompt hook's network query.
+- For Codex, use the [saved search setting](#turn-automatic-search-off-or-on-in-codex).
+  Saved `off` always wins. Hooks that inherit `REMEMBRANCE_AUTO_QUERY=0` also
+  skip automatic search and preference snapshots.
 - `REMEMBRANCE_AUTO_QUERY_LIMIT`: result limit, default `3`, max `10`.
 - `REMEMBRANCE_AUTO_QUERY_TIMEOUT_MS`: hook request timeout. The search waits
   `3000` by default, so the server's relevance judge can take its longer

@@ -1,0 +1,16 @@
+{
+  "name": "remembrance",
+  "owner": {
+    "name": "Remembrance"
+  },
+  "metadata": {
+    "description": "The Remembrance plugin for VS Code agent sessions."
+  },
+  "plugins": [
+    {
+      "name": "remembrance",
+      "source": "./packages/vscode-plugin",
+      "description": "Search and use Remembrance skills in VS Code agent mode."
+    }
+  ]
+}

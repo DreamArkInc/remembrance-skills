@@ -23,6 +23,26 @@
         ]
       }
     ],
+    "PreToolUse": [
+      {
+        "matcher": "^mcp__plugin_remembrance_remembrance__(?:submit_remembrance|propose_skill_idea|submit_suggestion|submit_resource|submit_resource_review)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node-launcher\" \"${CLAUDE_PLUGIN_ROOT}/scripts/confirm-public-lesson.mjs\" || exit 2"
+          }
+        ]
+      },
+      {
+        "matcher": "^mcp__plugin_remembrance_remembrance__(submit_query_feedback|submit_feedback|decline_pending_action)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/node-launcher\" \"${CLAUDE_PLUGIN_ROOT}/scripts/hold-feedback.mjs\""
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "^(?:Write|Edit|Memory|AutoMemory)$",

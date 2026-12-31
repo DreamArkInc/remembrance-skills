@@ -12,10 +12,10 @@
 
 import { readFileSync } from "node:fs";
 import process from "node:process";
+import { codexAutoQuery } from "./codex-auto-query.mjs";
 import {
   parseHookInputJson,
   debugLog,
-  disabled,
   HOOK_CONTEXT_BUDGETS,
   isEntryScript,
   preferenceSnapshotText,
@@ -38,9 +38,10 @@ function pluginVersion() {
 
 export async function handleSubagentStart(input, options = {}) {
   const env = options.env ?? process.env;
+  const search = codexAutoQuery(env, options.fetchImpl);
   // Without a snapshot to deliver, a subagent start sends nothing.
   if (
-    disabled(env.REMEMBRANCE_AUTO_QUERY) ||
+    !search.allowed() ||
     !resolveApiCredential(env).apiKey
   ) {
     return null;
@@ -57,14 +58,14 @@ export async function handleSubagentStart(input, options = {}) {
     },
     env,
   ).catch(() => null);
-  const snapshot = await projectPreferenceSnapshot({
+  const snapshot = search.allowed() && await projectPreferenceSnapshot({
     runtime: "codex",
     env,
-    fetchImpl,
+    fetchImpl: search.fetchImpl,
     projectPath: input?.cwd ?? null,
   });
   const preferences =
-    snapshot && preferenceSnapshotText(snapshot, HOOK_CONTEXT_BUDGETS.codex);
+    snapshot && search.allowed() && preferenceSnapshotText(snapshot, HOOK_CONTEXT_BUDGETS.codex);
   return preferences
     ? {
         hookSpecificOutput: {

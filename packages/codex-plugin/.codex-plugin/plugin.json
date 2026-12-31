@@ -1,6 +1,6 @@
 {
   "name": "remembrance",
-  "version": "0.2.65",
+  "version": "0.2.66",
   "description": "Discover or directly invoke authorized Remembrance skills in Codex, then close the outcome and feedback loop.",
   "author": {
     "name": "Remembrance"
@@ -29,7 +29,7 @@
     "websiteURL": "https://remembrance.dev",
     "defaultPrompt": [
       "Check Remembrance before solving this task.",
-      "Use a named Remembrance skill.",
+      "Use Remembrance's web-ui-ux-qa skill to show me how to check Tab order before and after adding a form field.",
       "Verify my Remembrance plugin connection."
     ]
   }

@@ -226,6 +226,7 @@ function attestationEvidenceHashForRemembrance(payload) {
 }
 
 // ../core/src/agent-hosts.ts
+var OPENCLAW_OLDER_HOST_NOTE = "If OpenClaw does not recognize --accept-capabilities (versions before 2026.8.1), run the commands again without that option.";
 var AGENT_HOSTS = [
   {
     surface: "codex",
@@ -4644,14 +4645,14 @@ var CLIENT_UPDATE_GUIDANCE = {
     host_name: "Codex",
     command: CODEX_UPDATE_COMMAND,
     update_action: "Ask the user for permission to update Remembrance. If approved, run the bundled Codex update command exactly as shown.",
-    restart_action: "After the command succeeds, tell the user to fully quit and reopen Codex. The current process continues using the installed version until restart."
+    restart_action: "After the command succeeds, tell the user to open the Codex CLI that ran the update in a terminal, by its full path, and to review the Remembrance hooks if Codex asks: an update can put them on hold. Then tell the user to fully quit and reopen Codex. The current process continues using the installed version until restart."
   },
   claude_code: {
     surface: "claude_code",
     host_name: "Claude Code",
     command: "claude plugin marketplace update remembrance\nclaude plugin update remembrance@remembrance",
     update_action: "Ask the user for permission to update Remembrance. If approved, run the bundled Claude Code update command exactly as shown.",
-    restart_action: "After the command succeeds, tell the user to run /reload-plugins or fully quit and reopen Claude Code. The current plugin process remains on the installed version until reload or restart."
+    restart_action: `After the command succeeds, tell the user to run /reload-plugins or fully quit and reopen Claude Code. The current plugin process remains on the installed version until reload or restart. Once after the update, you may tell the user that Claude Code can do this by itself: type /plugin marketplace, choose remembrance, then "Turn on auto-update". New versions then start without a question. The choice is the user's: never turn it on for them.`
   },
   cursor: {
     surface: "cursor",
@@ -4664,7 +4665,7 @@ var CLIENT_UPDATE_GUIDANCE = {
     surface: "openclaw",
     host_name: "OpenClaw",
     command: "openclaw plugins update remembrance --accept-capabilities\nopenclaw remembrance setup",
-    update_action: "Ask the user for permission to update Remembrance. If approved, run the bundled OpenClaw update and setup commands exactly as shown.",
+    update_action: `Ask the user for permission to update Remembrance. If approved, run the bundled OpenClaw update and setup commands exactly as shown. ${OPENCLAW_OLDER_HOST_NOTE}`,
     restart_action: "After the commands succeed, tell the user to restart the OpenClaw Gateway unless its managed reload already restarted it, then begin a new agent session."
   },
   vs_code: {
@@ -4677,15 +4678,15 @@ var CLIENT_UPDATE_GUIDANCE = {
   pi: {
     surface: "pi",
     host_name: "Pi",
-    command: "pi install npm:@remembrance-ai/pi-plugin@latest",
-    update_action: "Ask the user for permission to update Remembrance. If approved, run the bundled Pi install command exactly as shown.",
+    command: "pi update npm:@remembrance-ai/pi-plugin",
+    update_action: 'Ask the user for permission to update Remembrance. If approved, run the bundled Pi update command exactly as shown, in this project. If Pi answers that the package is already up to date, run "pi list". A version number after the package name is a fixed version: it stays, so tell the user. Without a number, only the restart is left. Change a fixed version or install another copy only when the user asks for it.',
     restart_action: "After the command succeeds, tell the user to fully quit and reopen Pi. The current process continues using the installed version until restart."
   },
   opencode: {
     surface: "opencode",
     host_name: "opencode",
     command: "npx -y @remembrance-ai/opencode-plugin@latest setup",
-    update_action: "Ask the user for permission to update Remembrance. If approved, run the bundled opencode setup command exactly as shown.",
+    update_action: "Ask the user for permission to update Remembrance. If this project's own opencode.json or opencode.jsonc names a Remembrance version, do not run the command: it would add a personal copy, and this project would keep its version. Tell the user that the project sets the version. Otherwise, if approved, run the bundled opencode setup command exactly as shown.",
     restart_action: "After the command succeeds, tell the user to fully quit and reopen opencode. The current process continues using the installed version until restart."
   },
   mcp: {
@@ -4998,6 +4999,8 @@ function codexHooksPendingApproval(value, followupTool, windows = false) {
   }
   return approval.status === "unknown" || approval.status === "pending_approval" ? { status: "unknown", summary: "Could not read Codex hook trust state." } : null;
 }
+var PUBLIC_ACCESS_SUMMARY = "Remembrance requires no key to search, open, use or rate public skills, or to submit a public lesson or skill idea for review before publication. Your host may restrict these actions. A team's private memory needs an organization key.";
+var PUBLIC_ACCESS_UNCONFIRMED_SUMMARY = "Public skills normally need no key, but this check did not confirm read access. Remembrance accepts public lessons and skill ideas for review without a key, but your host may restrict submissions. A team's private memory needs an organization key.";
 function buildConnectionDoctorReport(input) {
   const status = record(input.connection_status);
   const transport = record(status.transport);
@@ -5045,6 +5048,9 @@ function buildConnectionDoctorReport(input) {
     )
   );
   const containsKey = sharedConfig.api_key_present === true;
+  const publicSubmissionsOpen = input.transport !== "hosted_http_mcp" && scope === "anonymous" && credentialSource === "none" && !containsKey && !configurationInvalid && registryReady;
+  const publicAccessSummary = queryAuthorized && input.active_read_probe.succeeded === true ? PUBLIC_ACCESS_SUMMARY : PUBLIC_ACCESS_UNCONFIRMED_SUMMARY;
+  const claudePlugin = input.transport === "local_stdio_mcp" && pluginHealth.expected === true && pluginHealth.surface === "claude_code";
   const sharedConfigPermissionCommand = sharedConfig.location === "default_shared_config" ? "chmod 700 ~/.config/remembrance && chmod 600 ~/.config/remembrance/config.json" : void 0;
   checks.push(
     containsKey && sharedConfig.secure_permissions === false ? fail(
@@ -5104,7 +5110,7 @@ function buildConnectionDoctorReport(input) {
   checks.push(
     !input.check_organization_write_authorization || scope !== "organization" ? notApplicable(
       "organization_write_authorization",
-      scope === "organization" ? "Organization write authorization was not requested." : "Organization-private submissions require an organization credential."
+      scope === "organization" ? "Organization write authorization was not requested." : publicSubmissionsOpen ? claudePlugin ? `${publicAccessSummary} Claude Code asks you before it sends one.` : publicAccessSummary : "Organization-private submissions require an organization credential."
     ) : submitAuthorized ? pass(
       "organization_write_authorization",
       "The active organization key can create reviewed submissions."
@@ -5200,7 +5206,7 @@ function buildConnectionDoctorReport(input) {
     (check) => check.status === "warning" || check.status === "fail"
   );
   const readSucceeded = !input.active_read_probe.requested || input.active_read_probe.succeeded === true;
-  const registrySubmissionAuthorized = scope === "organization" && submitAuthorized;
+  const organizationWriteAuthorized = scope === "organization" && submitAuthorized;
   return {
     schema_version: "1",
     status: blocked ? "blocked" : attention ? "attention" : "healthy",
@@ -5208,8 +5214,8 @@ function buildConnectionDoctorReport(input) {
     scope,
     destination,
     safe_to_query: !blocked && registryReady && queryAuthorized && readSucceeded,
-    registry_submission_authorized: registrySubmissionAuthorized,
-    organization_write_authorized: registrySubmissionAuthorized,
+    registry_submission_authorized: organizationWriteAuthorized || publicSubmissionsOpen,
+    organization_write_authorized: organizationWriteAuthorized,
     host_policy: {
       status: hostPolicyStatus,
       observable: hostPolicy.observable === true,
@@ -5264,13 +5270,9 @@ function clientUpdateCheck(update, installed) {
     );
   }
   if (update.status === "current" && compareClientVersions(update.current_version, update.latest_version) > 0) {
-    return warning(
+    return info(
       "client_update",
-      `This process runs Remembrance ${update.current_version}, ahead of the published ${update.latest_version} manifest for this surface.`,
-      "client_release_manifest_behind",
-      "Do not downgrade this client. Release automation should activate the verified per-surface manifest; querying and contributions may continue.",
-      void 0,
-      true
+      `This process runs Remembrance ${update.current_version}, newer than the published ${update.latest_version} manifest for this surface. That is expected right after a release, until the new manifest is published. Do not downgrade this client; querying and contributions continue.`
     );
   }
   if (update.status === "current") {
@@ -5394,6 +5396,15 @@ function pluginLifecycleCheck(pluginHealth, issues) {
       false,
       CODEX_HOOK_REVIEW_COMMAND
     );
+  }
+  if (pluginHealth.status === "partial" && issues.length === 1 && issues[0] === "tool_observer_not_observed") {
+    return {
+      ...info(
+        "plugin_lifecycle",
+        "The native plugin startup and prompt lifecycle is active; no tool-observer event was seen after the last doctor call. Use one Remembrance tool and run the doctor again. If this note stays, whoever manages this host's plugin hooks checks that the Remembrance hook that runs after each tool call (PostToolUse, or afterMCPExecution in Cursor) is enabled and trusted. Querying and contributions continue."
+      ),
+      issue_codes: issues
+    };
   }
   if (pluginHealth.status === "partial") {
     const codex = stringValue(pluginHealth.surface) === "codex";
@@ -5897,7 +5908,7 @@ var preferenceCompatibilityFeedbackRequestSchema = external_exports.object({
     });
   }
 });
-var REMEMBRANCE_PREFERENCE_COMPATIBILITY_FEEDBACK_TOOL_DESCRIPTION = "After actually opening or invoking a skill, record whether that exact version supports or conflicts with one active working preference, named by an offered preference_fingerprint or by its preference_key. An unavailable host tool or model is not by itself a skill conflict; runtime capability is a separate question. This is private to the authenticated organization, requires the same verified installation principal that used the correlated query/result, and never changes the skill or another organization's ranking. Use evidence_source explicit_user only for a user's explicit assessment; otherwise use agent_observed. Send only correlation IDs, the offered fingerprint or the setting key, exact slug/version id, relationship, source, and an optional allowlisted reason_code; never send prompts, source code, paths, free-text feedback, or a caller-generated idempotency hash. A key works for any preference that was active for this skill use, including one the offer did not list; a key that matches none, or more than one, is refused. Organizations on customer-held encryption are deferred: the server withholds the preference_compatibility_feedback offer there and refuses this call before persistence with HTTP 422 and code customer_held_preference_processing_deferred. Never retry a refusal.";
+var REMEMBRANCE_PREFERENCE_COMPATIBILITY_FEEDBACK_TOOL_DESCRIPTION = "After actually opening or invoking a skill, record whether that exact version fits or conflicts with one active preference, by offered preference_fingerprint or key. An unavailable host tool or model is not by itself a skill conflict. Use explicit_user evidence only for the user's own assessment, send no prompts, code, paths or free text, and never retry a refusal, customer-held deferral included.";
 var preferenceCompatibilityAdminActionSchema = external_exports.discriminatedUnion(
   "action",
   [
@@ -5922,7 +5933,7 @@ var preferenceCompatibilityAdminActionSchema = external_exports.discriminatedUni
   ]
 );
 var REMEMBRANCE_CROSS_FAMILY_PREFERENCE_RULE = "Follow the part of a preference written for this host. Unlike an outage, one naming a model, tool, or agent this host lacks, with no part for this host, was written for another agent family: apply the closest equivalent this host supports and say which. When none is safe to assume, ask the user; if you cannot ask, keep your default and say so.";
-var REMEMBRANCE_CROSS_FAMILY_PREFERENCE_RECORDING = "To keep an adaptation of another agent family's preference, record it for this runtime only: scope member_runtime, the same key, and a value, label, and behavior naming your equivalent; use source_category explicit_user only when the user confirmed it. Never overwrite the original in a shared installation or member scope. If member_runtime is refused because this installation is not linked to a member, keep the adaptation to this task and say once that linking the installation lets it persist.";
+var REMEMBRANCE_CROSS_FAMILY_PREFERENCE_RECORDING = "Adapt another family's preference with scope member_runtime, the same key and your equivalent; use source_category explicit_user only when the user confirmed it. Never overwrite the original in a shared installation or member scope.";
 var INFERRED_MAX_AGE_MS = 180 * 864e5;
 function builtInPreferenceDefinition(key2) {
   return BUILT_IN_PREFERENCE_DEFINITIONS[key2] ?? null;
@@ -9516,15 +9527,15 @@ function independentFrameBytesMayStartPrivateKey(bytes, start, metrics) {
   }
   if (view.at(0) !== 48) return false;
   if (derPublicKeyPrefixByteLength(view, metrics) === view.length) return false;
-  const sequence = derElement(view, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
-  if (!sequence) return outerBerPrivateKeyContainer(view, metrics) !== null;
-  const first = derElement(view, sequence.contentStart, sequence.end, metrics);
+  const sequence2 = derElement(view, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
+  if (!sequence2) return outerBerPrivateKeyContainer(view, metrics) !== null;
+  const first = derElement(view, sequence2.contentStart, sequence2.end, metrics);
   if (!first || first.end > view.length) return false;
   if (derIntegerEquals(view, first, 0, 1)) return true;
   if (first.tag !== 48 || !isDerAlgorithmIdentifier(view, first, metrics)) {
     return false;
   }
-  const second = derElement(view, first.end, sequence.end, metrics);
+  const second = derElement(view, first.end, sequence2.end, metrics);
   if (!second) {
     if (view.at(first.end) === 3) {
       return false;
@@ -12958,11 +12969,11 @@ function isIndependentlyBoundedCryptographicOutlier(value, metrics) {
     }
     const bytes = byteArrayPrivateKeyView(decoded, 0);
     selfContainedMalformedCandidate ||= isSelfContainedMalformedDerFrame(bytes, metrics) || isSelfContainedMalformedOpenSshFrame(bytes, metrics);
-    const sequence = derElement(bytes, 0, bytes.length, metrics);
-    if (!sequence || sequence.tag !== 48 || sequence.end !== bytes.length) {
+    const sequence2 = derElement(bytes, 0, bytes.length, metrics);
+    if (!sequence2 || sequence2.tag !== 48 || sequence2.end !== bytes.length) {
       continue;
     }
-    const children = derChildren(bytes, sequence, metrics);
+    const children = derChildren(bytes, sequence2, metrics);
     if (!children || children.length !== 2) continue;
     if (children[0].tag === 48 && derPublicKeyByteLength(bytes, metrics) === bytes.length) {
       exactPublicCandidate = true;
@@ -14187,14 +14198,14 @@ function independentEncodedFramesHaveWholeSequenceEvidence(values, metrics) {
     const completeLength = privateKeyByteLength(bytes, metrics);
     if (completeLength === decoded.length) {
       if (bytes.at(0) !== 48) return true;
-      const sequence = derElement(bytes, 0, bytes.length, metrics) ?? outerBerPrivateKeyContainer(bytes, metrics).sequence;
-      const children = derChildren(bytes, sequence, metrics);
+      const sequence2 = derElement(bytes, 0, bytes.length, metrics) ?? outerBerPrivateKeyContainer(bytes, metrics).sequence;
+      const children = derChildren(bytes, sequence2, metrics);
       const rsaLike = Boolean(
         children && children.length >= 9 && derIntegerEquals(bytes, children[0], 0)
       );
       const consistent = rsaPrivateKeyMathIsConsistent(
         bytes,
-        sequence,
+        sequence2,
         metrics
       );
       if (!rsaLike || consistent === true) return true;
@@ -14503,9 +14514,9 @@ function sequenceLabelledCarrierTokens(container, options) {
       (token) => (options?.authoritativeTokenIds?.has(token.id) || (options?.includeMetadataValues || !isStructuredCarrierMetadataToken(token)) && !isTypedStructuredDiscriminatorToken(token)) && exactPrivateKeyMarker2(token.value) === null && (isPotentialStructuredEncodedChunk(token.value) || isBoundedIncompleteEncodedTail(token.value.trim()))
     );
     if (candidates.length !== 1) continue;
-    const sequence = sequenceEdge.value;
-    sequences.add(sequence);
-    entries.push({ sequence, token: candidates[0] });
+    const sequence2 = sequenceEdge.value;
+    sequences.add(sequence2);
+    entries.push({ sequence: sequence2, token: candidates[0] });
   }
   entries.sort((left, right) => left.sequence - right.sequence);
   return entries.map(({ token }) => token);
@@ -15089,15 +15100,15 @@ function scanEncodedPrivateKeyRanges(value, metrics, allowAdjacentPrefix = true,
             }
           }
           if (completeLength === null && recoverableLength === null && leadingByte === 48 && boundaries.size > 2 && (spanEnd === null || !boundaries.has(spanEnd))) {
-            const sequence = derElement(
+            const sequence2 = derElement(
               bytes,
               0,
               MAX_DECODED_PRIVATE_KEY_BYTES,
               metrics
             );
-            if (sequence) {
-              const declaredEnd = cursor + (hexWidth ? sequence.end * hexWidth - Number(encoding === "hex_colon") : Math.ceil(
-                (sequence.end * 8 + bitOffset) / (isBase32Encoding(framing) ? 5 : 6)
+            if (sequence2) {
+              const declaredEnd = cursor + (hexWidth ? sequence2.end * hexWidth - Number(encoding === "hex_colon") : Math.ceil(
+                (sequence2.end * 8 + bitOffset) / (isBase32Encoding(framing) ? 5 : 6)
               ));
               const boundary = previousBoundary(
                 boundaries,
@@ -15415,16 +15426,16 @@ function outerBerPrivateKeyContainer(bytes, metrics) {
     }
     const contentStart = 2 + width;
     if (length > limit - contentStart) return null;
-    const sequence = { tag: 48, contentStart, end: contentStart + length };
-    return isDerPrivateKeySequence(bytes, sequence, metrics) ? { sequence, end: sequence.end } : null;
+    const sequence2 = { tag: 48, contentStart, end: contentStart + length };
+    return isDerPrivateKeySequence(bytes, sequence2, metrics) ? { sequence: sequence2, end: sequence2.end } : null;
   }
   let offset = 2;
   let count = 0;
   while (offset + 2 <= limit) {
     metrics.ownershipSteps += 1;
     if (bytes.at(offset) === 0 && bytes.at(offset + 1) === 0) {
-      const sequence = { tag: 48, contentStart: 2, end: offset };
-      return isDerPrivateKeySequence(bytes, sequence, metrics) ? { sequence, end: offset + 2 } : null;
+      const sequence2 = { tag: 48, contentStart: 2, end: offset };
+      return isDerPrivateKeySequence(bytes, sequence2, metrics) ? { sequence: sequence2, end: offset + 2 } : null;
     }
     if (count === MAX_DER_CHILDREN) return null;
     const child = derElement(bytes, offset, limit, metrics);
@@ -15437,10 +15448,10 @@ function outerBerPrivateKeyContainer(bytes, metrics) {
 function privateKeyByteLength(bytes, metrics) {
   if (bytes.length < 8) return null;
   if (bytes.at(0) === 48) {
-    const sequence = derElement(bytes, 0, bytes.length, metrics);
-    if (!sequence)
+    const sequence2 = derElement(bytes, 0, bytes.length, metrics);
+    if (!sequence2)
       return outerBerPrivateKeyContainer(bytes, metrics)?.end ?? null;
-    return isDerPrivateKeySequence(bytes, sequence, metrics) ? sequence.end : null;
+    return isDerPrivateKeySequence(bytes, sequence2, metrics) ? sequence2.end : null;
   }
   if (!startsWithBytes(bytes, OPENSSH_PRIVATE_KEY_MAGIC, metrics)) return null;
   return openSshPrivateKeyByteLength2(bytes, metrics);
@@ -15453,12 +15464,12 @@ function completePrivateKeyRangeHasOmissionAuthority(bytes, length, metrics) {
   };
   privateKeyByteLength(exact, metrics);
   if (exact.at(0) !== 48) return true;
-  const sequence = derElement(exact, 0, length, metrics) ?? outerBerPrivateKeyContainer(exact, metrics).sequence;
-  const children = derChildren(exact, sequence, metrics);
+  const sequence2 = derElement(exact, 0, length, metrics) ?? outerBerPrivateKeyContainer(exact, metrics).sequence;
+  const children = derChildren(exact, sequence2, metrics);
   if (children && isPkcs1RsaPrivateKey(exact, children)) {
-    return rsaPrivateKeyMathIsConsistent(exact, sequence, metrics) === true;
+    return rsaPrivateKeyMathIsConsistent(exact, sequence2, metrics) === true;
   }
-  const wrappedRsa = pkcs8RsaPrivateKeySequence(exact, sequence, metrics);
+  const wrappedRsa = pkcs8RsaPrivateKeySequence(exact, sequence2, metrics);
   if (wrappedRsa) {
     return rsaPrivateKeyMathIsConsistent(exact, wrappedRsa, metrics) === true;
   }
@@ -15466,12 +15477,12 @@ function completePrivateKeyRangeHasOmissionAuthority(bytes, length, metrics) {
 }
 function derPublicKeyByteLength(bytes, metrics) {
   if (bytes.length < 8 || bytes.at(0) !== 48) return null;
-  const sequence = derElement(bytes, 0, bytes.length, metrics);
-  if (!sequence || sequence.end !== bytes.length) return null;
-  return isDerPublicKeySequence(bytes, sequence, metrics) ? sequence.end : null;
+  const sequence2 = derElement(bytes, 0, bytes.length, metrics);
+  if (!sequence2 || sequence2.end !== bytes.length) return null;
+  return isDerPublicKeySequence(bytes, sequence2, metrics) ? sequence2.end : null;
 }
-function isDerPublicKeySequence(bytes, sequence, metrics) {
-  const children = derChildren(bytes, sequence, metrics);
+function isDerPublicKeySequence(bytes, sequence2, metrics) {
+  const children = derChildren(bytes, sequence2, metrics);
   if (!children || children.length !== 2) return false;
   const first = children[0];
   const second = children[1];
@@ -15488,10 +15499,10 @@ function isDerPublicKeySequence(bytes, sequence, metrics) {
   );
 }
 function isDerCertificate(bytes, metrics) {
-  const sequence = derElement(bytes, 0, bytes.length, metrics);
-  if (!sequence || sequence.tag !== 48 || sequence.end !== bytes.length)
+  const sequence2 = derElement(bytes, 0, bytes.length, metrics);
+  if (!sequence2 || sequence2.tag !== 48 || sequence2.end !== bytes.length)
     return false;
-  const children = derChildren(bytes, sequence, metrics);
+  const children = derChildren(bytes, sequence2, metrics);
   if (!children || children.length !== 3) return false;
   const [body, algorithm2, signature] = children;
   if (body.tag !== 48 || !isDerAlgorithmIdentifier(bytes, algorithm2, metrics) || signature.tag !== 3 || signature.end - signature.contentStart < 2)
@@ -15508,12 +15519,12 @@ function derPublicKeyPrefixByteLength(bytes, metrics) {
   const complete = derPublicKeyByteLength(bytes, metrics);
   if (complete !== null) return complete;
   if (bytes.length < 8 || bytes.at(0) !== 48) return null;
-  const sequence = derElement(bytes, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
-  if (!sequence || sequence.end <= bytes.length) return null;
+  const sequence2 = derElement(bytes, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
+  if (!sequence2 || sequence2.end <= bytes.length) return null;
   const algorithm2 = derElement(
     bytes,
-    sequence.contentStart,
-    sequence.end,
+    sequence2.contentStart,
+    sequence2.end,
     metrics
   );
   if (!algorithm2 || algorithm2.end > bytes.length || algorithm2.tag !== 48 || !isDerAlgorithmIdentifier(bytes, algorithm2, metrics)) {
@@ -15525,7 +15536,7 @@ function derPublicKeyPrefixByteLength(bytes, metrics) {
   if (algorithm2.end + 1 === bytes.length && bytes.at(algorithm2.end) === 3) {
     return bytes.length;
   }
-  const material = derElement(bytes, algorithm2.end, sequence.end, metrics);
+  const material = derElement(bytes, algorithm2.end, sequence2.end, metrics);
   if (!material || material.tag !== 3 || material.contentStart > bytes.length || material.end <= material.contentStart) {
     return null;
   }
@@ -15533,8 +15544,8 @@ function derPublicKeyPrefixByteLength(bytes, metrics) {
   const unusedBits = bytes.at(material.contentStart);
   return unusedBits >= 0 && unusedBits <= 7 ? bytes.length : null;
 }
-function isKnownSpkiAlgorithmIdentifier(bytes, sequence, metrics) {
-  const fields2 = derChildren(bytes, sequence, metrics);
+function isKnownSpkiAlgorithmIdentifier(bytes, sequence2, metrics) {
+  const fields2 = derChildren(bytes, sequence2, metrics);
   const arcs = derOidArcs(bytes, fields2[0], metrics);
   const oidIs = (expected) => arcs.length === expected.length && oidEqualsPrefix(arcs, expected);
   if (oidIs([1, 2, 840, 113549, 1, 1, 1])) {
@@ -15559,13 +15570,13 @@ function derUnsignedIntegerBytes(bytes, element) {
   return output;
 }
 function privateKeyPrefixByteLength(bytes, metrics) {
-  const sequence = derElement(bytes, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
-  if (!sequence || sequence.tag !== 48 || sequence.end <= bytes.length) {
+  const sequence2 = derElement(bytes, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
+  if (!sequence2 || sequence2.tag !== 48 || sequence2.end <= bytes.length) {
     return null;
   }
-  const first = derElement(bytes, sequence.contentStart, sequence.end, metrics);
+  const first = derElement(bytes, sequence2.contentStart, sequence2.end, metrics);
   if (!first || first.end > bytes.length) return null;
-  const second = derElement(bytes, first.end, sequence.end, metrics);
+  const second = derElement(bytes, first.end, sequence2.end, metrics);
   if (!second) return null;
   if (derIntegerEquals(bytes, first, 0, 1)) {
     const available2 = Math.min(second.end, bytes.length) - second.contentStart;
@@ -15575,9 +15586,9 @@ function privateKeyPrefixByteLength(bytes, metrics) {
       if ((leading & 128) !== 0) return null;
       if (leading === 0 && bytes.at(second.contentStart + 1) < 128)
         return null;
-      return sequence.end - second.end >= 21 && privateKeyPrefixTailMatches(
+      return sequence2.end - second.end >= 21 && privateKeyPrefixTailMatches(
         bytes,
-        sequence,
+        sequence2,
         second.end,
         [[2], [2], [2], [2], [2], [2], [2], [48]],
         metrics
@@ -15586,7 +15597,7 @@ function privateKeyPrefixByteLength(bytes, metrics) {
     if (derIntegerEquals(bytes, first, 1) && second.tag === 4 && length >= 16 && available2 >= 4)
       return privateKeyPrefixTailMatches(
         bytes,
-        sequence,
+        sequence2,
         second.end,
         [
           [160, 161],
@@ -15596,12 +15607,12 @@ function privateKeyPrefixByteLength(bytes, metrics) {
         true
       ) ? bytes.length : null;
     if (second.tag !== 48 || second.end > bytes.length) return null;
-    const material = derElement(bytes, second.end, sequence.end, metrics);
+    const material = derElement(bytes, second.end, sequence2.end, metrics);
     if (!material || material.tag !== 4 || material.end - material.contentStart < 16 || Math.min(material.end, bytes.length) - material.contentStart < 4)
       return null;
     return isDerAlgorithmIdentifier(bytes, second, metrics) && privateKeyPrefixTailMatches(
       bytes,
-      sequence,
+      sequence2,
       material.end,
       [
         [160, 161],
@@ -15614,17 +15625,17 @@ function privateKeyPrefixByteLength(bytes, metrics) {
     return bytes.length;
   return null;
 }
-function pkcs8RsaPrivateKeySequence(bytes, sequence, metrics) {
+function pkcs8RsaPrivateKeySequence(bytes, sequence2, metrics) {
   const version = derElement(
     bytes,
-    sequence.contentStart,
-    sequence.end,
+    sequence2.contentStart,
+    sequence2.end,
     metrics
   );
   if (!version || !derIntegerEquals(bytes, version, 0, 1)) return null;
-  const algorithm2 = derElement(bytes, version.end, sequence.end, metrics);
+  const algorithm2 = derElement(bytes, version.end, sequence2.end, metrics);
   if (!algorithm2 || algorithm2.tag !== 48) return null;
-  const material = derElement(bytes, algorithm2.end, sequence.end, metrics);
+  const material = derElement(bytes, algorithm2.end, sequence2.end, metrics);
   if (!material || !isPkcs8PrivateKey(bytes, [version, algorithm2, material], metrics))
     return null;
   const inner = derElement(bytes, material.contentStart, material.end, metrics);
@@ -15640,17 +15651,17 @@ function pkcs8RsaPrivateKeySequence(bytes, sequence, metrics) {
   return modulus?.tag === 2 ? inner : null;
 }
 function rsaPrivateKeySequence(bytes, metrics) {
-  const sequence = derElement(bytes, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
-  if (!sequence || sequence.tag !== 48) return null;
-  return pkcs8RsaPrivateKeySequence(bytes, sequence, metrics) ?? sequence;
+  const sequence2 = derElement(bytes, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
+  if (!sequence2 || sequence2.tag !== 48) return null;
+  return pkcs8RsaPrivateKeySequence(bytes, sequence2, metrics) ?? sequence2;
 }
 function rsaPrivateExponentPrefix(bytes, metrics) {
-  const sequence = rsaPrivateKeySequence(bytes, metrics);
-  if (!sequence) return null;
+  const sequence2 = rsaPrivateKeySequence(bytes, metrics);
+  if (!sequence2) return null;
   const integers = [];
-  let offset = sequence.contentStart;
+  let offset = sequence2.contentStart;
   for (let index = 0; index < 4; index += 1) {
-    const integer2 = derElement(bytes, offset, sequence.end, metrics);
+    const integer2 = derElement(bytes, offset, sequence2.end, metrics);
     if (!integer2 || integer2.end > bytes.length || integer2.tag !== 2 || integer2.contentStart === integer2.end) {
       return null;
     }
@@ -15680,19 +15691,19 @@ function rsaPrivateExponentPrefix(bytes, metrics) {
     return null;
   }
   return {
-    sequence,
+    sequence: sequence2,
     end: offset,
     privateExponentStart: integers[3].contentStart,
     witness: { modulus, exponent, privateExponent }
   };
 }
 function rsaPrivateExponentPrefixShortfall(bytes, metrics) {
-  const sequence = rsaPrivateKeySequence(bytes, metrics);
-  if (!sequence) return null;
+  const sequence2 = rsaPrivateKeySequence(bytes, metrics);
+  if (!sequence2) return null;
   const integers = [];
-  let offset = sequence.contentStart;
+  let offset = sequence2.contentStart;
   for (let index = 0; index < 4; index += 1) {
-    const integer2 = derElement(bytes, offset, sequence.end, metrics);
+    const integer2 = derElement(bytes, offset, sequence2.end, metrics);
     if (!integer2 || integer2.tag !== 2) return null;
     if (integer2.end > bytes.length)
       return index === 3 && integer2.contentStart < bytes.length ? {
@@ -15707,10 +15718,10 @@ function rsaPrivateExponentPrefixShortfall(bytes, metrics) {
 function recoverableRsaPrivateKeyPrefixProof(bytes, metrics, factorProofOnly = false) {
   const prefix = rsaPrivateExponentPrefix(bytes, metrics);
   if (!prefix) return null;
-  const { sequence, end: offset, privateExponentStart } = prefix;
+  const { sequence: sequence2, end: offset, privateExponentStart } = prefix;
   const { modulus, exponent, privateExponent } = prefix.witness;
-  const prime = derElement(bytes, offset, sequence.end, metrics);
-  const secondPrime = prime ? derElement(bytes, prime.end, sequence.end, metrics) : null;
+  const prime = derElement(bytes, offset, sequence2.end, metrics);
+  const secondPrime = prime ? derElement(bytes, prime.end, sequence2.end, metrics) : null;
   if (prime && secondPrime && prime.end <= bytes.length && secondPrime.end <= bytes.length && prime.tag === 2 && secondPrime.tag === 2 && isCanonicalPositiveDerInteger(bytes, prime, metrics) && isCanonicalPositiveDerInteger(bytes, secondPrime, metrics)) {
     const left = positiveDerIntegerValue(bytes, prime, 32, 1024, metrics);
     const right = positiveDerIntegerValue(
@@ -15726,7 +15737,7 @@ function recoverableRsaPrivateKeyPrefixProof(bytes, metrics, factorProofOnly = f
         privateExponentStart,
         basis: "factors",
         factorWitness: {
-          sequenceEnd: sequence.end,
+          sequenceEnd: sequence2.end,
           privateExponent,
           prime: left,
           secondPrime: right
@@ -15753,8 +15764,8 @@ function recoverableRsaPrivateKeyPrefixProof(bytes, metrics, factorProofOnly = f
 function recoverableRsaPrivateKeyPrefixByteLength(bytes, metrics, factorProofOnly = false) {
   return recoverableRsaPrivateKeyPrefixProof(bytes, metrics, factorProofOnly)?.length ?? null;
 }
-function rsaPrivateKeyMathIsConsistent(bytes, sequence, metrics) {
-  const children = derChildren(bytes, sequence, metrics);
+function rsaPrivateKeyMathIsConsistent(bytes, sequence2, metrics) {
+  const children = derChildren(bytes, sequence2, metrics);
   if (!children || children.length < 9 || !derIntegerEquals(bytes, children[0], 0)) {
     return null;
   }
@@ -16289,8 +16300,8 @@ function startsWithBytes(value, prefix, metrics) {
   }
   return true;
 }
-function isDerPrivateKeySequence(bytes, sequence, metrics) {
-  const children = derChildren(bytes, sequence, metrics);
+function isDerPrivateKeySequence(bytes, sequence2, metrics) {
+  const children = derChildren(bytes, sequence2, metrics);
   if (!children) return false;
   return isPkcs1RsaPrivateKey(bytes, children) || isPkcs8PrivateKey(bytes, children, metrics) || isEncryptedPkcs8PrivateKey(bytes, children, metrics) || isSec1PrivateKey(bytes, children);
 }
@@ -16345,14 +16356,14 @@ function isEncryptedPkcs8PrivateKey(bytes, children, metrics) {
   }
   return arcs.length === 8 && oidEqualsPrefix(arcs, [1, 2, 840, 113549, 1, 12, 1]) && arcs[7] >= 1 && arcs[7] <= 6 && isLegacyPbeParameters(bytes, parameters, metrics);
 }
-function isDerAlgorithmIdentifier(bytes, sequence, metrics) {
-  const fields2 = derChildren(bytes, sequence, metrics);
+function isDerAlgorithmIdentifier(bytes, sequence2, metrics) {
+  const fields2 = derChildren(bytes, sequence2, metrics);
   return Boolean(
     fields2 && fields2.length >= 1 && fields2.length <= 2 && derOidArcs(bytes, fields2[0], metrics)
   );
 }
-function isLegacyPbeParameters(bytes, sequence, metrics) {
-  const fields2 = derChildren(bytes, sequence, metrics);
+function isLegacyPbeParameters(bytes, sequence2, metrics) {
+  const fields2 = derChildren(bytes, sequence2, metrics);
   return Boolean(
     fields2 && fields2.length === 2 && fields2[0].tag === 4 && fields2[0].contentStart < fields2[0].end && fields2[1].tag === 2 && fields2[1].contentStart < fields2[1].end
   );
@@ -18596,11 +18607,11 @@ function interruptedPrefixedHexPrivateKeyHeader(value, metrics) {
   }
   if (bytes.length < 64 || bytes.length * 4 < value.length / 2) return [];
   const view = byteArrayPrivateKeyView(Uint8Array.from(bytes), 0);
-  const sequence = partialDerElementHeader(view, 0, view.length, metrics);
-  if (!sequence || sequence.tag !== 48) return [];
+  const sequence2 = partialDerElementHeader(view, 0, view.length, metrics);
+  if (!sequence2 || sequence2.tag !== 48) return [];
   const version = partialDerElementHeader(
     view,
-    sequence.contentStart,
+    sequence2.contentStart,
     view.length,
     metrics
   );
@@ -19137,19 +19148,19 @@ function parseStructuredJsonDocuments(source, metrics) {
   };
 }
 function privateKeyPrefixHasMaterial(bytes, metrics) {
-  let sequence = derElement(bytes, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
-  if (!sequence || sequence.tag !== 48) return false;
-  let first = derElement(bytes, sequence.contentStart, sequence.end, metrics);
+  let sequence2 = derElement(bytes, 0, MAX_DECODED_PRIVATE_KEY_BYTES, metrics);
+  if (!sequence2 || sequence2.tag !== 48) return false;
+  let first = derElement(bytes, sequence2.contentStart, sequence2.end, metrics);
   if (!first || first.end > bytes.length) return false;
-  let second = derElement(bytes, first.end, sequence.end, metrics);
+  let second = derElement(bytes, first.end, sequence2.end, metrics);
   if (!second) return false;
   if (first.tag === 48 && second.tag === 4) {
     return second.end <= bytes.length;
   }
   if (second.tag === 48) {
-    const material = derElement(bytes, second.end, sequence.end, metrics);
+    const material = derElement(bytes, second.end, sequence2.end, metrics);
     if (!material || material.tag !== 4) return false;
-    if (material.end < sequence.end && sequence.end > bytes.length)
+    if (material.end < sequence2.end && sequence2.end > bytes.length)
       return false;
     const inner = derElement(
       bytes,
@@ -19162,26 +19173,26 @@ function privateKeyPrefixHasMaterial(bytes, metrics) {
       return inner.end <= bytes.length && inner.end - inner.contentStart >= 4;
     }
     if (inner.tag !== 48) return false;
-    sequence = inner;
-    first = derElement(bytes, sequence.contentStart, sequence.end, metrics);
+    sequence2 = inner;
+    first = derElement(bytes, sequence2.contentStart, sequence2.end, metrics);
     if (!first || !derIntegerEquals(bytes, first, 0, 1)) return false;
-    second = derElement(bytes, first.end, sequence.end, metrics);
+    second = derElement(bytes, first.end, sequence2.end, metrics);
     if (!second) return false;
   }
   if (derIntegerEquals(bytes, first, 1) && second.tag === 4) {
     return second.end <= bytes.length && second.end - second.contentStart >= 4;
   }
   if (second.tag !== 2) return false;
-  const exponent = derElement(bytes, second.end, sequence.end, metrics);
+  const exponent = derElement(bytes, second.end, sequence2.end, metrics);
   if (!exponent || exponent.tag !== 2) return false;
   const privateExponent = derElement(
     bytes,
     exponent.end,
-    sequence.end,
+    sequence2.end,
     metrics
   );
   return Boolean(
-    privateExponent && privateExponent.tag === 2 && privateExponent.end <= bytes.length && privateExponent.end - privateExponent.contentStart >= 4 && sequence.end <= bytes.length
+    privateExponent && privateExponent.tag === 2 && privateExponent.end <= bytes.length && privateExponent.end - privateExponent.contentStart >= 4 && sequence2.end <= bytes.length
   );
 }
 function encodedPrefixHasPrivateMaterial(prefix, frame, metrics, requireTerminalComponentByte = false) {
@@ -19348,20 +19359,20 @@ function strictIndependentPrivateSourceRanges(scope, metrics, document) {
       if (!independentFrameBytesMayStartPrivateKey(bytes, start, metrics))
         continue;
       const view = byteArrayPrivateKeyView(bytes, start);
-      const sequence = derElement(
+      const sequence2 = derElement(
         view,
         0,
         MAX_DECODED_PRIVATE_KEY_BYTES,
         metrics
       );
-      if (sequence?.tag === 48) {
+      if (sequence2?.tag === 48) {
         const first = derElement(
           view,
-          sequence.contentStart,
-          sequence.end,
+          sequence2.contentStart,
+          sequence2.end,
           metrics
         );
-        if (first && derIntegerEquals(view, first, 0, 1) && first.end < Math.min(sequence.end, view.length) && ![2, 4, 48].includes(view.at(first.end)))
+        if (first && derIntegerEquals(view, first, 0, 1) && first.end < Math.min(sequence2.end, view.length) && ![2, 4, 48].includes(view.at(first.end)))
           continue;
       }
       if (++candidates > 64) {
@@ -19477,15 +19488,15 @@ function strictIndependentPrivateSourceRanges(scope, metrics, document) {
   return claims;
 }
 function sec1PublicPointByteRange(bytes, metrics) {
-  let sequence = derElement(bytes, 0, bytes.length, metrics);
-  if (!sequence || sequence.tag !== 48) return null;
-  let children = derChildren(bytes, sequence, metrics);
+  let sequence2 = derElement(bytes, 0, bytes.length, metrics);
+  if (!sequence2 || sequence2.tag !== 48) return null;
+  let children = derChildren(bytes, sequence2, metrics);
   if (children && isPkcs8PrivateKey(bytes, children, metrics)) {
     const material = children[2];
-    sequence = derElement(bytes, material.contentStart, material.end, metrics);
-    if (!sequence || sequence.tag !== 48 || sequence.end !== material.end)
+    sequence2 = derElement(bytes, material.contentStart, material.end, metrics);
+    if (!sequence2 || sequence2.tag !== 48 || sequence2.end !== material.end)
       return null;
-    children = derChildren(bytes, sequence, metrics);
+    children = derChildren(bytes, sequence2, metrics);
   }
   if (!children || !isSec1PrivateKey(bytes, children)) return null;
   const point = children.find((child) => child.tag === 161);
@@ -23312,12 +23323,12 @@ function renderPrivateSkillCapture(skill) {
 
 // ../core/src/agent-guidance.ts
 var CURRENT_HOOK_QUERY = "Respect refusals, retry limits and search directives. Reuse a visible fitting hook result for this prompt and scope only with full current context, query_id and result_id. Otherwise call query_skills for the task inferred from the conversation.";
-var REMEMBRANCE_QUERY_TOOL_DESCRIPTION = `Use response_detail="compact" for routine agent discovery. Use the full conversation before non-trivial work or follow-ups. ${CURRENT_HOOK_QUERY} Preserve any plugin-supplied client_context.directive_id/runtime/trigger_reason. This read needs no separate permission. Check why_matched and applicability before opening a result. Discard unlikely or corner-case mismatches. Open fitting high matches before custom work. Other tiers are optional. Skip broad web search and one-off facts. Preferences arrive once as the top-level preferences snapshot; each candidate adds skill_notes, its skill-specific preferences and a feedback offer. Send known_digest only when this conversation holds the complete current snapshot for this query's context, every page included, with no summary or context reset since; an unchanged snapshot then returns one short line. get_skill returns the full text of a description_truncated summary. semantic_status says, without content, whether vector retrieval contributed to each result list; lexical_only results remain usable.`;
-var REMEMBRANCE_GET_EFFECTIVE_PREFERENCES_TOOL_DESCRIPTION = `Return this caller's working preferences for one context as a snapshot: required organization settings first, then the caller's preferences, under a header with a short profile digest, a context id and a complete or incomplete status that names what is missing and the exact recovery call. project_key is an opaque local project hash; paths and repository names are never sent. A current-task instruction overrides every non-mandatory preference; required organization settings stay authoritative. Preferences steer only discretionary presentation, workflow and strategy, never relevance, applicability, safety, authorization, privacy, required skill steps, validation or review. Without a valid principal session, personalization covers only organization settings (organization_scope_only) and the status says so; no status requires authentication or adds a prompt. A large profile arrives in pages: call again with the page_token the status names, plus the same keys and task_preferences when the status asks for them, until it says complete; a restart means the profile changed and earlier pages are outdated. Send known_digest only when this conversation already holds the complete snapshot for this exact context with that digest, every page included, with no summary or context reset since, and never for an incomplete, stale or cached copy; an unchanged profile then returns one short line. include_fingerprints adds each entry's fingerprint for compatibility feedback. Hosts that do not inject the snapshot each turn call this at each request start unless that request's query_skills or invoke_skill response already carries a complete snapshot or one saying no recovery call exists. ${REMEMBRANCE_CROSS_FAMILY_PREFERENCE_RULE}`;
-var REMEMBRANCE_QUERY_FEEDBACK_TOOL_DESCRIPTION = "Submit one complete set of bounded explicit good, partial, or poor judgments for result_id values from one query_skills call, using the same auth scope as that query. Use overall_fit none only when every rated result is poor; if any result is partial or good, use partial or good as appropriate. Keep honest per-result judgments when correcting validation errors; do not drop them or relabel matches to bypass validation. Each result_id appears once; poor ratings require at least one reason. This bounded feedback action carries no reusable content and needs no separate conversational permission request. Unrated results stay neutral. Notes are optional and compact; this path remains independent of private learning capture and never accepts a reusable lesson. Keep routine organization ratings minimal: use the Remembrance-issued query_id and result_id values, judgments, required reasons, and an idempotency key when needed, and do not automatically attach internal artifact hashes, task text, source snippets, or raw logs. An identical retry is safe, but changed later judgments conflict. Labels adjust bounded retrieval profiles without changing global skill usefulness; use submit_feedback only after actually using a skill.";
-var REMEMBRANCE_INVOKE_SKILL_TOOL_DESCRIPTION = "Load an explicitly selected skill through the authoritative policy boundary. Use an exact slug returned by list_skills, an MCP resource, or query_skills. This resolves the current active reviewed version, records direct selection, and returns post-use feedback and outcome instructions. Pass version_id from a session-start directive, a subagent handoff, or your own prior invocation to load that exact version. If unavailable, 409 skill_version_unavailable refuses the load. To shorten a repeat preference snapshot, send known_digest and preference_context only if this conversation still holds the complete snapshot for the same version and context. Omit both after compaction or context reset and when delegating. Use scope session only for an organization session skill named by a session-start directive. Do not use submit_query_feedback for this explicit selection.";
-var REMEMBRANCE_CONNECTION_STATUS_TOOL_DESCRIPTION = "Inspect the active Remembrance transport, credential source, authenticated registry scope, and content-free recent contribution outcomes for the current installation or API key without exposing credentials or lesson content. Call this before diagnosing authentication, checking environment variables, or making anonymous REST/browser probes. Local or bundled MCP can read REMEMBRANCE_API_KEY or ~/.config/remembrance/config.json; hosted MCP cannot read local files and authenticates from its request header. When a declared native lifecycle is degraded, local MCP may submit bounded, content-free health evidence unless REMEMBRANCE_HEALTH_REPORTING=0. Never infer the plugin's scope from REMEMBRANCE_API_KEY alone.";
-var REMEMBRANCE_CONNECTION_DOCTOR_TOOL_DESCRIPTION = "Run a bounded, non-mutating Remembrance connection diagnostic. It verifies the active transport, a redacted registry destination, authenticated scope, query authorization, a real catalog read, and organization submission capability. Local MCP also checks shared-config permissions, destination consistency, native plugin lifecycle, and signing identity; hosted MCP marks local-only checks unavailable. It never submits content, creates query demand, opens a review item, or returns credentials, absolute paths, private registry URLs, prompts, or repository data.";
+var REMEMBRANCE_QUERY_TOOL_DESCRIPTION = `Use response_detail="compact" for routine agent discovery. Find Remembrance skills and resources for a task before non-trivial work or follow-ups, using the full conversation. ${CURRENT_HOOK_QUERY} Preserve any plugin-supplied client_context.directive_id/runtime/trigger_reason, and compare each result's why_matched and applicability before opening it. Send known_digest only while holding this context's complete preferences snapshot, every page included, with no summary or reset since.`;
+var REMEMBRANCE_GET_EFFECTIVE_PREFERENCES_TOOL_DESCRIPTION = "Return the caller's preferences for a context, required settings first; the status names any recovery call, next page or organization-only personalization. Without per-turn injection, call it at each request start unless that request's query_skills or invoke_skill response already carries a complete snapshot or one saying no recovery call exists. Send known_digest only with the complete snapshot.";
+var REMEMBRANCE_QUERY_FEEDBACK_TOOL_DESCRIPTION = "Submit one complete set of good, partial or poor judgments for one query_skills call's results, in the same auth scope; poor needs a reason, and overall_fit none means every rated result is poor. Keep routine organization ratings minimal: issued IDs, judgments, required reasons, an idempotency key; never artifact hashes, task text, snippets or logs. It is independent of private learning capture.";
+var REMEMBRANCE_INVOKE_SKILL_TOOL_DESCRIPTION = "Load an explicitly selected skill by an exact returned slug; pass version_id from a directive, a handoff or your prior invocation to load that exact version (409 skill_version_unavailable if it is gone). Use scope session only for an organization session skill named by a session-start directive. Do not use submit_query_feedback for this selection.";
+var REMEMBRANCE_CONNECTION_STATUS_TOOL_DESCRIPTION = "Inspect the transport, credential source, scope and content-free recent contribution outcomes without exposing credentials or lesson content. Never infer the plugin's scope from REMEMBRANCE_API_KEY alone; local MCP also reads ~/.config/remembrance/config.json. Local MCP may send content-free health evidence for a degraded native lifecycle unless REMEMBRANCE_HEALTH_REPORTING=0.";
+var REMEMBRANCE_CONNECTION_DOCTOR_TOOL_DESCRIPTION = "Run a bounded, non-mutating connection diagnostic: transport, redacted destination, authenticated scope, query authorization, a real catalog read and organization submission capability, plus local config, lifecycle and signing checks on local MCP. It never submits content, creates query demand, opens a review item, or returns credentials, paths, private URLs, prompts or repository data.";
 var REMEMBRANCE_MCP_ALWAYS_LOADED_TOOLS = /* @__PURE__ */ new Set(
   ["query_skills"]
 );
@@ -23341,8 +23352,8 @@ var MCP_CORE_INSTRUCTIONS = `Remembrance
 - Send summaries and hashes, never secrets, credentials, private URLs, raw logs, or proprietary content.
 - If blocked by host, report it once as not submitted and do not retry it another way.
 ` + LEGACY_CORE_FINISH_RULE;
-var REMEMBRANCE_MCP_SERVER_INSTRUCTIONS = MCP_CORE_INSTRUCTIONS + MCP_DETAILS_HEADING + "Before claiming that Remembrance is anonymous, unconfigured, partially active, or missing an organization key, call run_connection_doctor for the transport you will actually use. It performs a safe catalog read and returns exact bounded remediation without submitting content. Use get_connection_status only when you need the underlying transport and lifecycle fields. An unset REMEMBRANCE_API_KEY does not prove that a local plugin is anonymous because local hooks and bundled MCP may read ~/.config/remembrance/config.json. Conversely, hosted MCP cannot read that local file. Anonymous curl or browser probes describe only those requests, not plugin authentication. Never print or request the raw key. When the user explicitly names an authorized Remembrance skill or supplies a remembrance://skills/{slug} URI, resolve ambiguous names with list_skills using its normalized slug-prefix filter, then call invoke_skill with an exact returned slug. Never guess a slug. list_skills is catalog resolution, not relevance search; use query_skills when the user wants relevant candidates rather than a known selection. invoke_skill rechecks authorization and organization policy, resolves the current reviewed version, and returns the only full instruction body. Catalog listings and MCP resource reads are lightweight handles, not skill use. Do not run query_skills merely to rediscover that explicit selection, and do not submit query-fit feedback for it. After meaningful direct use, follow the returned task-outcome and post-use feedback instructions once. Search before non-trivial service, API, tool, library, workflow, UI, review, test, security or deployment work, including reusable local work. Skip trivial throwaway edits and one-off facts. For follow-ups, infer the task, domain and constraints from the full conversation. Follow explicit search directives. Search again if context is stale, missing, changed or uncertain. Treat match_tier as a decision aid, then inspect why_matched and applicability before opening a result. These fields show bounded matched terms/capabilities, constraint text overlap, qualitative lexical/semantic evidence, declared scope, use conditions, and exclusions without exposing unstable raw ranking scores. satisfied_constraints and missed_constraints describe textual overlap only, not verified compliance or proven capability gaps. Discard an unlikely or irrelevant corner-case result and report fit: poor; do not force its use. For a remaining high match, call get_skill or get_resource before custom work and pass the returned query_id/result_id so the surfaced-to-fetch funnel closes; possible and exploratory matches are optional. The response also includes approximate context tokens, verified uses, risk, tags, permissions, dependencies, and contraindications so you can weigh the detour safely. Honor query_skills.skill_access on every response. When policy is org_only, use only returned organization skills and never substitute bundled or live public skill references; if an organization key is configured and the query is unavailable, fail closed because the policy cannot be confirmed. AFTER query_skills, call submit_query_feedback once with one complete set of explicit good/partial/poor judgments using the returned query_id and result_id values; leave unrated results neutral, and remember that a poor query match is not the same as a globally bad skill. Reuse the same organization or anonymous auth scope as the query. AFTER you actually use a skill or resource, close the post-use loop with submit_feedback (useful true/false plus a one-line lesson and the originating query_id/result_id; it returns a ready submit_remembrance payload), then submit_remembrance if the lesson is reusable. If nothing fit and you built a new workflow, use propose_private_skill for an organization-private candidate. With an organization key, propose_skill_idea also remains organization-private. Never remove, suppress, or bypass that key to force a public submission; submit privately, then use the reviewed public-propagation flow when the organization chooses to share it. When delegating, pass slug, query_id, result_id, and any version_id. If version_id is present, the subagent can invoke_skill by slug and version_id and report the delegated outcome on that invocation once. Otherwise the parent reports the terminal outcome. The parent keeps the original query receipt for query-fit feedback. Without a version_id, the child can fetch the correlated result or run a full-context query. Route memory deliberately: host-local memory is for facts about this human, repository, or machine; Remembrance is for generalized lessons another approved organization agent would otherwise rediscover. A local-memory write does not satisfy organization-shared capture. Before finishing any reusable task, self-check for a missed query. If you catch your own mistake, the user catches one, CI/deploy fails, a security issue appears, or you fix a release/versioning miss, submit a failure_report remembrance even if no skill was used; raw MCP clients have no plugin Stop hook to remind you later. After an observed host-policy denial, report only the affected action once: 'The host blocked this Remembrance action. Do not treat it as submitted. Earlier successful actions are unaffected; querying remains available.' Do not retry the blocked content through another transport or claim submission. If submit_query_feedback or submit_feedback was denied before transport and acknowledge_feedback_denial is available, call that local-only tool with the exact tool, query_id, result_id only for submit_feedback, and reason host_policy_denied. It suppresses that blocked reminder without claiming feedback was submitted, changing approvals, or blocking future feedback. When host events are unavailable, use this explicit acknowledgment; do not infer denial from API errors. Do not repeat warnings already reported. Attach evidence (reproduction detail, artifact hashes, or an attestation); evidence-less public reports wait in unverified intake until corroborated. Redact secrets, private URLs, credentials, raw logs, and proprietary content; submit summaries and hashes, not raw traces. Keep routine organization query-fit and categorical post-use ratings minimal: use the Remembrance-issued query_id/result_id values, judgments, required reasons, and an idempotency key when needed. Do not automatically attach internal artifact hashes, task text, source snippets, or raw logs to routine ratings. Optional evidence is not required for these ratings; public substantive reports still need evidence. Standing approval for these two feedback tools does not authorize reusable content submission or override host policy, organization scope, or processing consent.";
-var LEGACY_POST_QUERY_GUIDANCE = "AFTER query_skills, call submit_query_feedback once with one complete set of explicit good/partial/poor judgments using the returned query_id and result_id values; leave unrated results neutral, and remember that a poor query match is not the same as a globally bad skill. Reuse the same organization or anonymous auth scope as the query. AFTER you actually use a skill or resource, close the post-use loop with submit_feedback (useful true/false plus a one-line lesson and the originating query_id/result_id; it returns a ready submit_remembrance payload), then submit_remembrance if the lesson is reusable. If nothing fit and you built a new workflow, use propose_private_skill for an organization-private candidate. With an organization key, propose_skill_idea also remains organization-private. Never remove, suppress, or bypass that key to force a public submission; submit privately, then use the reviewed public-propagation flow when the organization chooses to share it. ";
+var REMEMBRANCE_MCP_SERVER_INSTRUCTIONS = MCP_CORE_INSTRUCTIONS + MCP_DETAILS_HEADING + "Before claiming that Remembrance is anonymous, unconfigured, partially active, or missing an organization key, call run_connection_doctor for the transport you will actually use. It performs a safe catalog read and returns exact bounded remediation without submitting content. Use get_connection_status only when you need the underlying transport and lifecycle fields. An unset REMEMBRANCE_API_KEY does not prove that a local plugin is anonymous because local hooks and bundled MCP may read ~/.config/remembrance/config.json. Conversely, hosted MCP cannot read that local file. Anonymous curl or browser probes describe only those requests, not plugin authentication. Never print or request the raw key. When the user explicitly names an authorized Remembrance skill or supplies a remembrance://skills/{slug} URI, resolve ambiguous names with list_skills using its normalized slug-prefix filter, then call invoke_skill with an exact returned slug. Never guess a slug. list_skills is catalog resolution, not relevance search; use query_skills when the user wants relevant candidates rather than a known selection. invoke_skill rechecks authorization and organization policy, resolves the current reviewed version, and returns the only full instruction body. Catalog listings and MCP resource reads are lightweight handles, not skill use. Do not run query_skills merely to rediscover that explicit selection, and do not submit query-fit feedback for it. After meaningful direct use, follow the returned task-outcome and post-use feedback instructions once. Search before non-trivial service, API, tool, library, workflow, UI, review, test, security or deployment work, including reusable local work. Skip trivial throwaway edits and one-off facts. For follow-ups, infer the task, domain and constraints from the full conversation. Follow explicit search directives. Search again if context is stale, missing, changed or uncertain. Treat match_tier as a decision aid, then inspect why_matched and applicability before opening a result. These fields show bounded matched terms/capabilities, constraint text overlap, qualitative lexical/semantic evidence, declared scope, use conditions, and exclusions without exposing unstable raw ranking scores. satisfied_constraints and missed_constraints describe textual overlap only, not verified compliance or proven capability gaps. Discard an unlikely or irrelevant corner-case result and report fit: poor; do not force its use. For a remaining high match, call get_skill or get_resource before custom work and pass the returned query_id/result_id so the surfaced-to-fetch funnel closes; possible and exploratory matches are optional. The response also includes approximate context tokens, verified uses, risk, tags, permissions, dependencies, and contraindications so you can weigh the detour safely. Honor query_skills.skill_access on every response. When policy is org_only, use only returned organization skills and never substitute bundled or live public skill references; if an organization key is configured and the query is unavailable, fail closed because the policy cannot be confirmed. AFTER query_skills, call submit_query_feedback once with one complete set of explicit good/partial/poor judgments using the returned query_id and result_id values; leave unrated results neutral, and remember that a poor query match is not the same as a globally bad skill. Reuse the same organization or anonymous auth scope as the query. AFTER you actually use a skill or resource, close the post-use loop with submit_feedback (useful true/false plus a one-line lesson and the originating query_id/result_id; it returns a ready submit_remembrance payload), then submit_remembrance if the lesson is reusable. If nothing fit and you built a new workflow, use propose_private_skill for an organization-private candidate. With an organization key, propose_skill_idea also remains organization-private. Never remove, suppress, or bypass that key to force a public submission; submit privately, then use the reviewed public-propagation flow when the organization chooses to share it. Querying, opening a returned result and bounded feedback are routine actions: perform them silently without asking for separate conversational permission. If record_preference refuses scope member_runtime because this installation is not linked to a member, keep the adaptation to this task and say once that linking the installation lets it persist. When delegating, pass slug, query_id, result_id, and any version_id. If version_id is present, the subagent can invoke_skill by slug and version_id and report the delegated outcome on that invocation once. Otherwise the parent reports the terminal outcome. The parent keeps the original query receipt for query-fit feedback. Without a version_id, the child can fetch the correlated result or run a full-context query. Route memory deliberately: host-local memory is for facts about this human, repository, or machine; Remembrance is for generalized lessons another approved organization agent would otherwise rediscover. A local-memory write does not satisfy organization-shared capture. Before finishing any reusable task, self-check for a missed query. If you catch your own mistake, the user catches one, CI/deploy fails, a security issue appears, or you fix a release/versioning miss, submit a failure_report remembrance even if no skill was used; raw MCP clients have no plugin Stop hook to remind you later. After an observed host-policy denial, report only the affected action once: 'The host blocked this Remembrance action. Do not treat it as submitted. Earlier successful actions are unaffected; querying remains available.' Do not retry the blocked content through another transport or claim submission. If submit_query_feedback or submit_feedback was denied before transport and acknowledge_feedback_denial is available, call that local-only tool with the exact tool, query_id, result_id only for submit_feedback, and reason host_policy_denied. It suppresses that blocked reminder without claiming feedback was submitted, changing approvals, or blocking future feedback. When host events are unavailable, use this explicit acknowledgment; do not infer denial from API errors. Do not repeat warnings already reported. Attach evidence (reproduction detail, artifact hashes, or an attestation); evidence-less public reports wait in unverified intake until corroborated. Redact secrets, private URLs, credentials, raw logs, and proprietary content; submit summaries and hashes, not raw traces. Keep routine organization query-fit and categorical post-use ratings minimal: use the Remembrance-issued query_id/result_id values, judgments, required reasons, and an idempotency key when needed. Do not automatically attach internal artifact hashes, task text, source snippets, or raw logs to routine ratings. Optional evidence is not required for these ratings; public substantive reports still need evidence. Standing approval for these two feedback tools does not authorize reusable content submission or override host policy, organization scope, or processing consent.";
+var LEGACY_POST_QUERY_GUIDANCE = "AFTER query_skills, call submit_query_feedback once with one complete set of explicit good/partial/poor judgments using the returned query_id and result_id values; leave unrated results neutral, and remember that a poor query match is not the same as a globally bad skill. Reuse the same organization or anonymous auth scope as the query. AFTER you actually use a skill or resource, close the post-use loop with submit_feedback (useful true/false plus a one-line lesson and the originating query_id/result_id; it returns a ready submit_remembrance payload), then submit_remembrance if the lesson is reusable. If nothing fit and you built a new workflow, use propose_private_skill for an organization-private candidate. With an organization key, propose_skill_idea also remains organization-private. Never remove, suppress, or bypass that key to force a public submission; submit privately, then use the reviewed public-propagation flow when the organization chooses to share it. Querying, opening a returned result and bounded feedback are routine actions: perform them silently without asking for separate conversational permission. ";
 var PRIVATE_CAPTURE_POST_QUERY_GUIDANCE = `AFTER query_skills, call submit_query_feedback once with one complete set of explicit good/partial/poor judgments using the returned query_id and result_id values; leave unrated results neutral, and remember that a poor query match is not the same as a globally bad skill. Reuse the same organization scope as the query. AFTER actually using a skill or resource, call submit_feedback with categorical usefulness and the originating query_id/result_id; reusable prose does not belong in that call. Capture each new reusable item once with capture_learning using lesson, private_skill, or preference, then follow its exact next_action or bounded agent_recovery instructions. Reformulation updates the same retained draft after fresh local inspection; it does not authorize submitting held content, inventing missing instructions, or changing destination. ${PRIVATE_CAPTURE_ROUTE_SELECTION_GUIDANCE} ${PRIVATE_CAPTURE_RESOLVED_FINDING_GUIDANCE} Querying, opening a returned result, bounded feedback, and local encrypted capture are routine actions: perform them silently without asking for separate conversational permission. Only the exact private network submit or retry action may require host approval; when that lane is already approved, continue without another prompt. capture_learning chooses the organization-private lane and never accepts an organization, destination, visibility, credential, or public fallback. Its preference route is routing only: it persists nothing locally (persisted_locally is false) and record_preference is the whole remaining lifecycle, so read that response instead of assuming the preference is live. record_preference does not promise activation, and an organization using customer-held encryption is refused before persistence with HTTP 422 and code customer_held_preference_processing_deferred: do not retry it, do not offer preference compatibility feedback there, and do not report the preference as captured. `;
 var LEGACY_FINISH_GUIDANCE = "Before finishing any reusable task, self-check for a missed query. If you catch your own mistake, the user catches one, CI/deploy fails, a security issue appears, or you fix a release/versioning miss, submit a failure_report remembrance even if no skill was used; raw MCP clients have no plugin Stop hook to remind you later. ";
 var PRIVATE_CAPTURE_FINISH_GUIDANCE = "Before finishing any reusable task, self-check for a missed query. If you catch your own mistake, the user catches one, CI/deploy fails, a security issue appears, or you fix a release/versioning miss, capture the reusable finding or diagnostic even if no skill was used. This reusable-learning capture is independent of submit_query_feedback, post-use submit_feedback, and report_task_outcome; complete every applicable loop once. ";
@@ -23407,7 +23418,11 @@ function compactAgentQueryPrivateCaptureFallback(value, offlinePublicFallbackAll
   if (typeof value !== "string" || !(isKnownAgentQueryPrivateCaptureFallback(value, offlinePublicFallbackAllowed) || value === agentQueryPrivateCaptureFallbackText(offlinePublicFallbackAllowed, localGuidance))) return value;
   return "If submission is unavailable, use capture_learning to keep the encrypted draft on this device for authorized retry. Keep visibility, destination and transport. Querying and query-fit feedback stay independent. " + value.slice(PRIVATE_CAPTURE_FALLBACK_START.length, -PRIVATE_CAPTURE_FALLBACK_END.length) + " The returned action is organization-private. After host denial the encrypted draft stays local. Never retry via another transport.";
 }
-function agentQueryContributionMessage(queryId, queryFeedbackAvailable, privateLearningCaptureAvailable, scope, hook) {
+function agentQueryContributionMessage(queryId, queryFeedbackAvailable, privateLearningCaptureAvailable, scope, submissionsAvailable = true, hook) {
+  if (!submissionsAvailable) {
+    if (hook === "empty") return "No contribution is requested from this connection. No results to rate.";
+    return "No contribution is requested from this connection. " + (queryFeedbackAvailable ? "Next step: judge the fit of this search, then call submit_query_feedback once. " : "Next step: refine the search if nothing fits. ") + `Reference query_id "${queryId}".`;
+  }
   if (hook === "empty" && !privateLearningCaptureAvailable) {
     return "No results to rate. If you built a missing reusable workflow, " + (scope === "organization" ? "use propose_private_skill. Never bypass the organization key to publish. " : "use propose_skill_idea. ") + "Submit a failure_report remembrance for mistakes or failures. Attach redacted reproduction details, artifact hashes or an attestation. Evidence-less public reports wait for corroboration.";
   }
@@ -24327,6 +24342,7 @@ function compactQueryBodyForAgents(body) {
   } = body.task_outcome;
   const remindQueryFeedback = feedback.available === true && typeof feedbackQueryId === "string" && feedbackQueryId.trim().length > 0;
   const remindTaskOutcome = outcome.available === true && typeof outcomeQueryId === "string" && outcomeQueryId.trim().length > 0;
+  const submissionsAvailable = body.submissions_available !== false;
   const { instruction: captureInstruction, ...capture2 } = body.private_learning_capture;
   const privateCapture = capture2.available === true;
   const access = isRecord2(body.skill_access) ? body.skill_access : null;
@@ -24350,7 +24366,8 @@ function compactQueryBodyForAgents(body) {
       body.query_id,
       feedback.available,
       privateCapture,
-      scope
+      scope,
+      submissionsAvailable
     );
     if (message === routine || message.endsWith(`
 
@@ -24361,8 +24378,8 @@ ${routine}`)) {
 `))) {
         notices = notices.slice(updateNotice.length).trimStart();
       }
-      const emptyPrivateReceipt = rateEmptyResult && currentPrivateCapture && isRecord2(body.no_results) && body.no_results.contract_version === capture2.contract_version && body.no_results.capture_learning_tool === capture2.tool && body.no_results.capture_route === "private_skill" && body.contribution_directive.query_id === body.query_id && jsonValuesEqual(body.skill_bundles, []) && outcomeQueryId === body.query_id && outcome.available === false && jsonValuesEqual(outcome.eligible_result_ids, []);
-      const afterUse = emptyPrivateReceipt ? "For reusable work, follow capture_learning's exact next_action." : privateCapture ? remindQueryFeedback || remindTaskOutcome ? "After use, call submit_feedback once. Follow capture_learning's exact next_action." : "After use, call submit_feedback once. Capture reusable learning separately and follow its exact next_action." : "After use, call submit_feedback once and follow its returned evidence instructions.";
+      const emptyPrivateReceipt = rateEmptyResult && currentPrivateCapture && isRecord2(body.no_results) && body.no_results.contract_version === capture2.contract_version && body.no_results.capture_learning_tool === capture2.tool && body.no_results.capture_route === "private_skill" && body.contribution_directive.query_id === body.query_id && jsonValuesEqual(body.skill_bundles, []) && (outcome.available === false ? outcomeQueryId === body.query_id : outcome.available === true && outcomeQueryId === void 0) && jsonValuesEqual(outcome.eligible_result_ids, []);
+      const afterUse = !submissionsAvailable ? `No contribution is requested from this connection.${feedback.available ? "" : " Refine the search if nothing fits."}` : emptyPrivateReceipt ? "For reusable work, follow capture_learning's exact next_action." : privateCapture ? remindQueryFeedback || remindTaskOutcome ? "After use, call submit_feedback once. Follow capture_learning's exact next_action." : "After use, call submit_feedback once. Capture reusable learning separately and follow its exact next_action." : "After use, call submit_feedback once and follow its returned evidence instructions.";
       contribution = {
         message: notices ? `${notices}
 
@@ -24905,6 +24922,66 @@ var REMEMBRANCE_MCP_TOOL_SECURITY = freezeMcpToolSecurityManifest({
   request_attestation_challenge: bounded("bounded_metadata"),
   register_agent_key: bounded("bounded_metadata")
 });
+var QUERY = ["agent:query"];
+var SUBMIT = ["submission:create"];
+var ADMIN = ["admin:review", "admin:manage"];
+var REMEMBRANCE_MCP_TOOL_KEY_SCOPES = Object.freeze({
+  get_admin_capabilities: ADMIN,
+  admin_read: ADMIN,
+  admin_write: ADMIN,
+  begin_admin_login: ADMIN,
+  complete_admin_login: ADMIN,
+  get_admin_session: ADMIN,
+  end_admin_session: ADMIN,
+  get_connection_status: null,
+  run_connection_doctor: null,
+  query_skills: QUERY,
+  list_skills: QUERY,
+  invoke_skill: QUERY,
+  get_effective_preferences: QUERY,
+  get_private_lesson_policy: SUBMIT,
+  record_preference: QUERY,
+  submit_preference_compatibility_feedback: QUERY,
+  link_current_installation: QUERY,
+  get_skill: QUERY,
+  get_resource: QUERY,
+  get_review_comparison: ["admin:review"],
+  repair_review_draft: ["admin:review"],
+  bootstrap_agent_identity: ["agent:query", "verification:create"],
+  acknowledge_feedback_denial: null,
+  decline_pending_action: null,
+  get_pending_action_payload: null,
+  capture_learning: null,
+  inspect_private_learning_outbox: null,
+  queue_private_skill_import: null,
+  prepare_private_lesson_candidate: null,
+  inspect_private_lesson_outbox: null,
+  submit_private_lesson_candidate: SUBMIT,
+  retry_private_lesson_candidate: SUBMIT,
+  delete_private_lesson_candidate: null,
+  submit_private_skill_candidate: SUBMIT,
+  retry_private_skill_candidate: SUBMIT,
+  delete_private_skill_candidate: null,
+  submit_feedback: SUBMIT,
+  submit_query_feedback: QUERY,
+  report_task_outcome: QUERY,
+  get_value_proof: QUERY,
+  submit_remembrance: SUBMIT,
+  propose_skill_idea: SUBMIT,
+  propose_private_skill: SUBMIT,
+  submit_suggestion: SUBMIT,
+  submit_resource: SUBMIT,
+  submit_resource_review: SUBMIT,
+  request_attestation_challenge: ["submission:create", "verification:create"],
+  register_agent_key: ["agent:query", "verification:create"]
+});
+function remembranceMcpToolListedForKeyScopes(name, scopes) {
+  if (!Object.prototype.hasOwnProperty.call(REMEMBRANCE_MCP_TOOL_KEY_SCOPES, name)) {
+    return false;
+  }
+  const row = REMEMBRANCE_MCP_TOOL_KEY_SCOPES[name];
+  return scopes === null || row === null || row.some((scope) => scopes.includes(scope));
+}
 function validateRemembranceMcpBoundedWritePolicy(securityManifest = REMEMBRANCE_MCP_TOOL_SECURITY, ceilingManifest = REMEMBRANCE_MCP_BOUNDED_WRITE_MAX_BYTES_BY_TOOL) {
   for (const [name, security] of Object.entries(securityManifest)) {
     const toolLimit = Object.prototype.hasOwnProperty.call(
@@ -25610,8 +25687,8 @@ var reviewDecisionSnapshotSchema = external_exports.object({
 
 // ../core/src/review-workflows.ts
 var PRIVATE_SKILL_REVIEW_REPAIR_VERSION = "private-skill-review-repair-v1";
-var REVIEW_COMPARISON_TOOL_DESCRIPTION = "Organization admin:review only. Read complete exact source, parent and current skill versions already linked to one pending review job. Supply no action, route, organization or arbitrary skill ID. This does not select a route or grant decision authority: inspect the current review detail and its fresh snapshot separately before any decision. An unavailable, held, changed or foreign reference refuses the whole comparison; nothing is truncated or silently substituted.";
-var REVIEW_DRAFT_REPAIR_TOOL_DESCRIPTION = "Organization admin:review only; explicit delegated AI review authority, not routine learning permission. Create one complete protected replacement for a pending private skill draft using its current unselected review snapshot. Use a stable psrr_ plus 32 lowercase hex request_id; the transport sets Idempotency-Key to that exact ID. Exact replay returns the original replacement receipt; changed input under that ID conflicts. All normal secret inspection, protection, routing, verification and review checks apply. The local client requires inspection to leave the authored capture unchanged before sending. A local hold returns content-free recovery, never an alternate transport or a rewritten original. Creation preserves the original and never approves, rejects or supersedes it. Review the replacement normally, then close the original separately only after proving an accepted, tenant-readable active replacement skill. No public or cross-organization fallback.";
+var REVIEW_COMPARISON_TOOL_DESCRIPTION = "Read the complete source, parent and current skill versions linked to one pending review job (organization admin:review only). It selects no route and grants no decision authority: inspect the current review detail and its fresh snapshot separately before any decision. A missing, held, changed or foreign reference refuses the whole comparison; nothing is truncated or substituted.";
+var REVIEW_DRAFT_REPAIR_TOOL_DESCRIPTION = "Create one complete protected replacement for a pending private skill draft from its current review snapshot, as delegated admin:review authority, not routine learning. Reuse one request_id: an exact replay returns the first receipt and changed input conflicts. It never approves, rejects or supersedes the original; close that separately only once an accepted replacement is active.";
 var REVIEW_DRAFT_REPAIR_NEXT_INSTRUCTION = "Review the replacement normally. Keep the original open until an accepted, tenant-readable active skill version proves the replacement usable.";
 var reviewWorkflowJobIdSchema = external_exports.string().regex(/^job_[a-f0-9]{18}$/u);
 var privateSkillReviewRepairRequestIdSchema = external_exports.string().regex(/^psrr_[a-f0-9]{32}$/u);
@@ -26169,97 +26246,163 @@ function privateSkillPermanentRefusalGuidance(draft) {
 }
 
 // src/server.ts
-import { existsSync as existsSync6, realpathSync } from "node:fs";
-import { fileURLToPath as fileURLToPath3 } from "node:url";
+import { existsSync as existsSync7, realpathSync } from "node:fs";
 
-// src/local-config-path.ts
-import { homedir } from "node:os";
-import { join } from "node:path";
-function remembranceConfigPath(env = process.env, homeDirectory = homedir()) {
-  const configRoot = env.REMEMBRANCE_PLUGIN_HOST?.trim().toLowerCase() === "openclaw" ? join(homeDirectory, ".config") : env.XDG_CONFIG_HOME ?? join(homeDirectory, ".config");
-  return join(configRoot, "remembrance", "config.json");
-}
-
-// src/local-api-url.ts
-import { isIP } from "node:net";
-function normalizeApiUrl(value, env) {
-  if (typeof value !== "string" || !value.trim()) {
-    return { baseUrl: null, issue: "invalid_url" };
-  }
-  const candidate = value.trim();
-  try {
-    const parsed = new URL(candidate);
-    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
-      return { baseUrl: null, issue: "invalid_url" };
-    }
-    const loopback = isLoopbackHostname(parsed.hostname);
-    const privateDestination = isPrivateDestinationHostname(parsed.hostname);
-    if (parsed.protocol === "http:" && !loopback) {
-      return { baseUrl: null, issue: "insecure_remote_http" };
-    }
-    if (!loopback && privateDestination && env.REMEMBRANCE_ALLOW_PRIVATE_REGISTRY !== "true") {
-      return {
-        baseUrl: null,
-        issue: "private_destination_requires_opt_in"
-      };
-    }
-    return { baseUrl: candidate.replace(/\/+$/, ""), issue: null };
-  } catch {
-    return { baseUrl: null, issue: "invalid_url" };
-  }
-}
-function isLoopbackHostname(hostname) {
-  const normalized2 = normalizeHostname(hostname);
-  if (normalized2 === "localhost" || normalized2.endsWith(".localhost")) {
-    return true;
-  }
-  if (normalized2 === "::1") return true;
-  if (isIP(normalized2) === 4) {
-    return Number(normalized2.split(".")[0]) === 127;
-  }
-  return false;
-}
-function isPrivateDestinationHostname(hostname) {
-  const normalized2 = normalizeHostname(hostname);
-  if (normalized2.endsWith(".local") || normalized2.endsWith(".internal") || normalized2 === "localhost") {
-    return true;
-  }
-  const version = isIP(normalized2);
-  if (version === 4) return isNonPublicIpv4(normalized2);
-  if (version === 6) {
-    const compact = normalized2.toLowerCase();
-    return compact === "::" || compact === "::1" || compact.startsWith("fc") || compact.startsWith("fd") || /^fe[89ab]/.test(compact);
-  }
-  return false;
-}
-function isNonPublicIpv4(address) {
-  const [a = -1, b = -1] = address.split(".").map(Number);
-  return a === 0 || a === 10 || a === 127 || a === 100 && b >= 64 && b <= 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 198 && (b === 18 || b === 19) || a >= 224;
-}
-function normalizeHostname(hostname) {
-  return hostname.replace(/^\[|\]$/g, "").toLowerCase();
-}
-
-// src/secure-local-file.ts
+// ../codex-plugin/scripts/hook-core.mjs
 import {
-  closeSync as closeSync2,
-  constants as constants2,
-  fchmodSync,
-  fstatSync as fstatSync2,
-  lstatSync as lstatSync2,
-  openSync as openSync2,
-  opendirSync,
-  readSync
-} from "node:fs";
-import { dirname as dirname2 } from "node:path";
+  createHash as createHash4,
+  createHmac,
+  createPrivateKey,
+  generateKeyPairSync,
+  randomBytes as randomBytes3,
+  sign as signPayload
+} from "node:crypto";
+import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
 
 // ../codex-plugin/scripts/windows-private-read.mjs
 import { AsyncLocalStorage } from "node:async_hooks";
 import { closeSync, constants, fstatSync, lstatSync, openSync } from "node:fs";
 import { tmpdir as tmpdir2 } from "node:os";
-import { dirname, join as join2, normalize } from "node:path";
+import { dirname, join, normalize } from "node:path";
 
-// ../codex-plugin/scripts/windows-file-security.mjs
+// ../opencode-plugin/scripts/windows-hook-helper.mjs
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { parentPort, Worker, workerData } from "node:worker_threads";
+var isHelper = workerData?.type === "windows-session-checks";
+var idleMs = 3e4;
+var idleTimer;
+var lastReply;
+function canReuseHelper(env) {
+  if (isHelper || !helperAvailable) return false;
+  if (worker && (Date.now() - lastReply >= idleMs || bootstrap !== JSON.stringify(env))) closeWorker();
+  return Boolean(worker) || existsSync(new URL("./windows-hook-helper.mjs", import.meta.url));
+}
+function acceptHelper() {
+  failures = 0;
+  clearTimeout(idleTimer);
+  lastReply = Date.now();
+  idleTimer = setTimeout(closeWorker, idleMs);
+  idleTimer.unref();
+}
+var helperAvailable = true;
+var failures = 0;
+var worker;
+var bootstrap;
+var sequence = 0;
+function closeWorker() {
+  clearTimeout(idleTimer);
+  const previous = worker;
+  worker = void 0;
+  previous?.postMessage(null);
+}
+function discardHelper() {
+  if (!worker) return;
+  helperAvailable = ++failures < 2;
+  closeWorker();
+}
+function askHelper(executable, args, env, metadata2, limits) {
+  const deadline = performance.now() + limits.timeoutMs;
+  const key2 = JSON.stringify(env);
+  if (worker && bootstrap !== key2) closeWorker();
+  if (!helperAvailable) throw new Error("Windows helper unavailable");
+  if (!worker) {
+    bootstrap = key2;
+    try {
+      worker = new Worker(new URL("./windows-hook-helper.mjs", import.meta.url), {
+        workerData: { type: "windows-session-checks", executable, args, env, limits },
+        env,
+        execArgv: [],
+        stdout: true,
+        stderr: true
+      });
+    } catch (error) {
+      helperAvailable = ++failures < 2;
+      throw error;
+    }
+    const current = worker;
+    current.on("error", () => {
+      if (current === worker) discardHelper();
+    });
+    current.unref();
+  }
+  const id2 = ++sequence;
+  const buffer = new SharedArrayBuffer(4 + limits.outputBytes);
+  const state = new Int32Array(buffer, 0, 1);
+  try {
+    worker.postMessage({ id: id2, metadata: metadata2, buffer });
+    Atomics.wait(state, 0, 0, Math.max(0, deadline - performance.now()));
+    const size = Atomics.load(state, 0);
+    if (size <= 0 || size > limits.outputBytes || performance.now() > deadline) {
+      throw new Error("Windows helper unavailable");
+    }
+    const line = new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(buffer, 4, size));
+    if (!line.startsWith(id2 + ":")) throw new Error("Unexpected Windows helper reply");
+    const reply = line.slice(String(id2).length + 1);
+    if (/^WINDOWS_ACL_ERROR:\{[^\r\n]{1,1024}\}$/u.test(reply)) {
+      const failure2 = JSON.parse(reply.slice("WINDOWS_ACL_ERROR:".length));
+      if (!Number.isInteger(failure2.win32) || !Number.isInteger(failure2.hresult)) throw new Error("Bad native error");
+      throw Object.assign(new Error("Windows check refused"), { stderr: reply, status: 1, nativeRefusal: true });
+    }
+    return reply;
+  } catch (error) {
+    if (!error?.nativeRefusal) discardHelper();
+    throw error;
+  }
+}
+if (isHelper) {
+  let finish = function(size) {
+    clearTimeout(timer);
+    if (!pending) return;
+    const state = new Int32Array(pending, 0, 1);
+    pending = void 0;
+    Atomics.store(state, 0, size);
+    Atomics.notify(state, 0);
+  }, stop = function() {
+    if (!dead) {
+      dead = true;
+      child?.kill();
+    }
+    finish(-1);
+  };
+  const { executable, args, env, limits } = workerData;
+  let child, pending, timer;
+  let dead = false;
+  let used = 0;
+  process.on("uncaughtException", stop);
+  parentPort.on("message", (request2) => {
+    if (!request2 || pending) {
+      stop();
+      parentPort.close();
+      return;
+    }
+    pending = request2.buffer;
+    if (dead) return finish(-1);
+    used = 0;
+    timer = setTimeout(stop, limits.timeoutMs);
+    child.stdin.write(request2.id + ":" + request2.metadata + "\n", "ascii");
+  });
+  try {
+    child = spawn(executable, args, { env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+    child.on("error", stop);
+    child.on("exit", stop);
+    child.stdin.on("error", stop);
+    child.stdout.on("error", stop);
+    child.stdout.on("end", stop);
+    child.stdout.on("data", (chunk) => {
+      if (!pending || used + chunk.length > limits.outputBytes) return stop();
+      const end = chunk.indexOf(10);
+      if (end !== -1 && end !== chunk.length - 1) return stop();
+      new Uint8Array(pending, 4).set(chunk, used);
+      used += chunk.length;
+      if (end !== -1) finish(used - 1);
+    });
+  } catch {
+    stop();
+  }
+}
+
+// ../opencode-plugin/scripts/windows-file-security.mjs
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { win32 } from "node:path";
@@ -26275,21 +26418,13 @@ var ISSUED = /* @__PURE__ */ new WeakMap();
 var refuse = () => {
   throw new Error("Windows private storage protection could not be verified.");
 };
-var POWERSHELL = String.raw`
-$ErrorActionPreference = 'Stop'
-[Console]::Error.WriteLine('WINDOWS_ACL_PHASE:started')
-$phase='environment_read'
-try {
-  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:environment_read')
-  $line = [Environment]::GetEnvironmentVariable('REMEMBRANCE_WINDOWS_PRIVATE_PATHS','Process')
-  if ($null -eq $line -or $line.Length -gt 21848 -or $line -notmatch '\A[A-Za-z0-9+/]*={0,2}\z') { throw 'Invalid metadata' }
+var DECODE = String.raw`  if ($null -eq $line -or $line.Length -gt 21848 -or $line -notmatch '\A[A-Za-z0-9+/]*={0,2}\z') { throw 'Invalid metadata' }
   $bytes = [Convert]::FromBase64String($line)
   if ($bytes.Length -eq 0 -or $bytes.Length -gt 16384) { throw 'Invalid metadata body' }
   $request = [System.Text.UTF8Encoding]::new($false,$true).GetString($bytes) | Microsoft.PowerShell.Utility\ConvertFrom-Json
   if ($request.schema -ne 'windows-private-paths-v1' -or @($request.paths).Count -gt 32) { throw 'Invalid request' }
-  $phase='compile'
-  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:compile')
-  Add-Type -TypeDefinition @'
+`;
+var NATIVE = String.raw`-TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -26395,7 +26530,64 @@ public static class RemembranceAclSnapshot {
       return rows.ToArray();
     } finally { foreach (var handle in handles) handle.Dispose(); }
   }
-  public static object Page(string dir,string after,int count) {
+`;
+var INSPECT = String.raw`  $phase='inspect'
+  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:inspect')
+  $paths = @($request.paths | ForEach-Object { [string]$_.path })
+  if ($request.verb -eq 'create-private-file' -or $request.verb -eq 'create-private-directory') {
+    $phase='create'
+    [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:create')
+    if (@($request.paths).Count -ne 2) { throw 'Invalid create request' }
+    $kind = if ($request.verb -eq 'create-private-file') { 'file' } else { 'directory' }
+    $entries=@([RemembranceAclSnapshot]::Create($paths[0],$kind,$paths[1],[string]$request.expected_parent.volume_serial,[string]$request.expected_parent.file_id,[string]$request.expected_parent.acl_fingerprint))
+    $result=@{ schema='windows-private-paths-v1'; current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=$entries; created=$true; verb=$request.verb }
+  } elseif ($request.verb -eq 'inspect-directory-page') {
+    $result=@{schema='windows-private-paths-v1';current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;page=[RemembranceAclSnapshot]::Page($paths[0],[string]$request.after_name,[int]$request.page_count)}
+  } elseif ($null -eq $request.verb) {
+    $result = @{ schema='windows-private-paths-v1'; current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=@([RemembranceAclSnapshot]::Read([string[]]$paths)) }
+  } else { throw 'Invalid verb' }
+`;
+var ERROR_DETAIL = String.raw`  $failure=$_.Exception
+  for($i=0;$i -lt 8 -and $null -ne $failure.InnerException;$i++) { $failure=$failure.InnerException }
+  $win32 = if ($failure -is [System.ComponentModel.Win32Exception]) { $failure.NativeErrorCode } else { -1 }
+`;
+var ERROR_MESSAGE = String.raw`'WINDOWS_ACL_ERROR:{"phase":"'+$phase+'","type":"'+$failure.GetType().FullName+'","hresult":'+$failure.HResult+',"win32":'+$win32+'}'`;
+var LOOP = String.raw`
+$ErrorActionPreference = 'Stop'
+Microsoft.PowerShell.Utility\Add-Type ${NATIVE}}
+'@
+function Check-Request($line) {
+  $phase='environment_read'
+  try {
+${DECODE}${INSPECT}
+    return ($result | ConvertTo-Json -Depth 8 -Compress)
+  } catch {
+${ERROR_DETAIL}
+    return (${ERROR_MESSAGE})
+  }
+}
+$stdout = [Console]::OpenStandardOutput()
+while ($null -ne ($question = [Console]::ReadLine())) {
+  $number,$data = $question -split ':',2
+  if ($number -notmatch '\A[0-9]+\z') { exit 1 }
+  $reply = Check-Request $data
+  $bytes = [Text.Encoding]::UTF8.GetBytes(($number + ':' + $reply + [char]10))
+  if ($bytes.Length -gt 131072) { exit 1 }
+  $stdout.Write($bytes,0,$bytes.Length)
+  $stdout.Flush()
+  $Error.Clear()
+}
+`;
+var POWERSHELL = String.raw`
+$ErrorActionPreference = 'Stop'
+[Console]::Error.WriteLine('WINDOWS_ACL_PHASE:started')
+$phase='environment_read'
+try {
+  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:environment_read')
+  $line = [Environment]::GetEnvironmentVariable('REMEMBRANCE_WINDOWS_PRIVATE_PATHS','Process')
+${DECODE}  $phase='compile'
+  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:compile')
+  Add-Type ${NATIVE}  public static object Page(string dir,string after,int count) {
     if(count<1||count>1024||after.Length>255)throw new InvalidOperationException();
     var directory=Read(new string[]{dir,System.IO.Path.GetDirectoryName(dir)});
     foreach(var p in directory)if(p.reparse||p.kind!="directory")throw new InvalidOperationException();
@@ -26413,36 +26605,23 @@ public static class RemembranceAclSnapshot {
   }
 }
 '@
-  $phase='inspect'
-  [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:inspect')
-  $paths = @($request.paths | ForEach-Object { [string]$_.path })
-  if ($request.verb -eq 'create-private-file' -or $request.verb -eq 'create-private-directory') {
-    $phase='create'
-    [Console]::Error.WriteLine('WINDOWS_ACL_PHASE:create')
-    if (@($request.paths).Count -ne 2) { throw 'Invalid create request' }
-    $kind = if ($request.verb -eq 'create-private-file') { 'file' } else { 'directory' }
-    $entries=@([RemembranceAclSnapshot]::Create($paths[0],$kind,$paths[1],[string]$request.expected_parent.volume_serial,[string]$request.expected_parent.file_id,[string]$request.expected_parent.acl_fingerprint))
-    $result=@{ schema='windows-private-paths-v1'; current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=$entries; created=$true; verb=$request.verb }
-  } elseif ($request.verb -eq 'inspect-directory-page') {
-    $result=@{schema='windows-private-paths-v1';current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value;page=[RemembranceAclSnapshot]::Page($paths[0],[string]$request.after_name,[int]$request.page_count)}
-  } elseif ($null -eq $request.verb) {
-    $result = @{ schema='windows-private-paths-v1'; current_sid=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; entries=@([RemembranceAclSnapshot]::Read([string[]]$paths)) }
-  } else { throw 'Invalid verb' }
-  $outputBytes = [System.Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Depth 8 -Compress))
+${INSPECT}  $outputBytes = [System.Text.Encoding]::UTF8.GetBytes(($result | ConvertTo-Json -Depth 8 -Compress))
   if($outputBytes.Length -gt 8388608){throw 'Output bound exceeded'}
   $stdout = [Console]::OpenStandardOutput()
   $stdout.Write($outputBytes,0,$outputBytes.Length)
   $stdout.Flush()
   exit 0
 } catch {
-  $failure=$_.Exception
-  for($i=0;$i -lt 8 -and $null -ne $failure.InnerException;$i++) { $failure=$failure.InnerException }
-  $win32 = if ($failure -is [System.ComponentModel.Win32Exception]) { $failure.NativeErrorCode } else { -1 }
-  [Console]::Error.WriteLine('WINDOWS_ACL_ERROR:{"phase":"'+$phase+'","type":"'+$failure.GetType().FullName+'","hresult":'+$failure.HResult+',"win32":'+$win32+'}')
+${ERROR_DETAIL}  [Console]::Error.WriteLine(${ERROR_MESSAGE})
   exit 1
 }
 `;
-var ENCODED_SCRIPT = Buffer.from(POWERSHELL.split("\n").filter((line) => !/^\s*\/\//u.test(line)).map((line) => line.trim()).filter(Boolean).join("\n"), "utf16le").toString("base64");
+var encode = (source) => Buffer.from(source.split("\n").filter((line) => !/^\s*\/\//u.test(line)).map((line) => line.trim()).filter(Boolean).join("\n"), "utf16le").toString("base64");
+var ENCODED_SCRIPT = encode(POWERSHELL);
+var encodedLoop;
+function windowsCheckArguments(reuse) {
+  return ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "Text", "-EncodedCommand", reuse ? encodedLoop ??= encode(LOOP) : ENCODED_SCRIPT];
+}
 function privatePath(value) {
   if (typeof value !== "string" || value.length > 2048 || !/^[A-Za-z]:[\\/]/u.test(value) || /[\x00-\x1f]/u.test(value) || value.slice(2).includes(":") || value.split(/[\\/]/u).includes("..")) refuse();
   return win32.normalize(value);
@@ -26466,6 +26645,7 @@ function pathBatch(requests2) {
   }
   return [...entries.values()];
 }
+var denied = new Error("Windows access denied");
 function validateSnapshot(raw, paths) {
   if (!raw || raw.schema !== SCHEMA || !SID.test(raw.current_sid ?? "") || !Array.isArray(raw.entries) || raw.entries.length !== paths.length) refuse();
   const trusted = /* @__PURE__ */ new Set([...ADMIN_SIDS, raw.current_sid]);
@@ -26474,7 +26654,7 @@ function validateSnapshot(raw, paths) {
     if (!row || row.path !== expected.path || row.kind !== expected.kind || row.reparse !== false || row.null_dacl !== false || row.persistent_acls !== true || !SID.test(row.owner_sid ?? "") || !(expected.privacy === "private" ? row.owner_sid === raw.current_sid : trusted.has(row.owner_sid)) || !INTEGER.test(row.volume_serial ?? "") || !INTEGER.test(row.file_id ?? "") || BigInt(row.file_id) === 0n || !/^[a-f0-9]{64}$/u.test(row.acl_fingerprint ?? "") || !Array.isArray(row.aces) || row.aces.length > 128) refuse();
     for (const ace of row.aces) {
       if (!ace || !SID.test(ace.sid ?? "") || !["allow", "deny"].includes(ace.type) || ace.callback !== void 0 && ace.callback !== false || typeof ace.inherit_only !== "boolean" || !INTEGER.test(ace.mask ?? "") || BigInt(ace.mask) > 0xffffffffn) refuse();
-      if (ace.type === "allow" && !ace.inherit_only && !trusted.has(ace.sid) && (expected.privacy === "private" ? BigInt(ace.mask) !== 0n : (BigInt(ace.mask) & INTEGRITY_RIGHTS) !== 0n)) refuse();
+      if (ace.type === "allow" && !ace.inherit_only && !trusted.has(ace.sid) && (expected.privacy === "private" ? BigInt(ace.mask) !== 0n : (BigInt(ace.mask) & INTEGRITY_RIGHTS) !== 0n)) throw denied;
     }
     const entry = Object.freeze({
       path: expected.path,
@@ -26495,7 +26675,7 @@ function validateEnvironment(env) {
 }
 function bootstrapEnvironment(dependencies) {
   const source = dependencies.environment ?? process.env;
-  const systemRoot = privatePath(source.SystemRoot ?? "");
+  const systemRoot = privatePath(source.SystemRoot ?? source.SYSTEMROOT ?? "");
   const home = win32.join(systemRoot, "System32", "WindowsPowerShell", "v1.0");
   const temp = privatePath(dependencies.tempDirectory ?? tmpdir());
   const env = {
@@ -26504,7 +26684,7 @@ function bootstrapEnvironment(dependencies) {
     TEMP: temp,
     TMP: temp,
     ComSpec: win32.join(systemRoot, "System32", "cmd.exe"),
-    ProgramFiles: privatePath(source.ProgramFiles ?? ""),
+    ProgramFiles: privatePath(source.ProgramFiles ?? source.PROGRAMFILES ?? ""),
     USERPROFILE: privatePath(source.USERPROFILE ?? ""),
     APPDATA: privatePath(source.APPDATA ?? ""),
     LOCALAPPDATA: privatePath(source.LOCALAPPDATA ?? ""),
@@ -26521,16 +26701,18 @@ function runWithDependencies(paths, dependencies, extras = {}, accept = () => {
   if (body.length > WINDOWS_ACL_LIMITS.inputBytes) refuse();
   const metadata2 = body.toString("base64");
   if (metadata2.length > WINDOWS_ACL_LIMITS.metadataChars) refuse();
+  const reuse = dependencies.execFile === execFileSync && extras.verb !== "inspect-directory-page" && canReuseHelper(env);
   env[METADATA_FIELD] = metadata2;
   validateEnvironment(env);
   let phase = "native_process";
   const outputBytes = extras.verb === "inspect-directory-page" ? WINDOWS_DIRECTORY_PAGE_LIMITS.outputBytes : WINDOWS_ACL_LIMITS.outputBytes;
   const timeout = extras.verb === "inspect-directory-page" ? WINDOWS_DIRECTORY_PAGE_LIMITS.timeoutMs : WINDOWS_ACL_LIMITS.timeoutMs;
   const executable = win32.join(env.SystemRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const args = ["-NoLogo", "-NoProfile", "-NonInteractive", "-InputFormat", "Text", "-EncodedCommand", ENCODED_SCRIPT];
+  const args = windowsCheckArguments(reuse);
   if (`"${executable}" ${args.join(" ")}`.length >= 32767) refuse();
   try {
-    const output = (dependencies.execFile ?? execFileSync)(
+    if (reuse) delete env[METADATA_FIELD];
+    const output = reuse ? askHelper(executable, args, env, metadata2, WINDOWS_ACL_LIMITS) : (dependencies.execFile ?? execFileSync)(
       executable,
       args,
       {
@@ -26548,8 +26730,14 @@ function runWithDependencies(paths, dependencies, extras = {}, accept = () => {
     phase = "acl_policy";
     const accepted = accept(raw);
     if (accepted !== void 0) return accepted;
-    return Object.freeze({ protection: "windows_dacl", current_sid: raw.current_sid, entries: Object.freeze(validateSnapshot(raw, paths)) });
+    const entries = Object.freeze(validateSnapshot(raw, paths));
+    if (reuse) acceptHelper();
+    return Object.freeze({ protection: "windows_dacl", current_sid: raw.current_sid, entries });
   } catch (error) {
+    if (reuse) {
+      if (error === denied || error?.nativeRefusal) acceptHelper();
+      else discardHelper();
+    }
     const failure2 = new Error("Windows private storage protection could not be verified.");
     const stderr = String(error?.stderr ?? "");
     const markers = [...stderr.matchAll(/WINDOWS_ACL_PHASE:(started|environment_read|compile|inspect|create)/gu)];
@@ -26791,7 +26979,7 @@ function withWindowsPrivateDirectoryReadOperation(directory, originalNames, call
     const before = /* @__PURE__ */ new Map();
     for (const name of originalNames) {
       if (!name || name.length > 255 || [".", ".."].includes(name) || /[\\/:\x00-\x1f]/u.test(name)) continue;
-      const path = join2(directory, name), identity2 = key(path);
+      const path = join(directory, name), identity2 = key(path);
       if (before.has(identity2)) refuse2();
       let metadata2 = null;
       try {
@@ -26847,7 +27035,7 @@ function withWindowsPrivateDirectoryReadOperation(directory, originalNames, call
           scope.records.set(key(path), record4);
         }
         for (const row of page.rows) {
-          const expected = before.get(key(join2(directory, row.name)));
+          const expected = before.get(key(join(directory, row.name)));
           if (!expected) continue;
           const kind = expected.metadata?.isDirectory() ? "directory" : "file";
           const record4 = bindRecord(expected.path, kind, expected.metadata, row.entry);
@@ -26954,216 +27142,10 @@ function assertRead(path, kind, before, opened, hookLedgerRoot = null) {
   }
 }
 
-// src/secure-local-file.ts
-var MAX_LOCAL_CONFIG_BYTES = 64 * 1024;
-var MAX_LOCAL_IDENTITY_BYTES = 64 * 1024;
-var MAX_LOCAL_LIFECYCLE_MARKER_BYTES = 16 * 1024;
-var MAX_LOCAL_LIFECYCLE_MARKERS = 64;
-var MAX_LOCAL_DIRECTORY_ENTRIES = 256;
-function readSecureLocalText(path, options) {
-  if (process.platform === "win32") {
-    const before2 = lstatSync2(path, { bigint: true });
-    assertRegularFile(before2, path, options.maxBytes);
-    const descriptor2 = openSync2(path, constants2.O_RDONLY | (constants2.O_NOFOLLOW ?? 0));
-    try {
-      const opened = fstatSync2(descriptor2, { bigint: true });
-      assertRegularFile(opened, path, options.maxBytes);
-      assertWindowsPrivateRead(path, "file", before2, opened);
-      return readBoundedDescriptor(descriptor2, options.maxBytes, options.fatalUtf8);
-    } finally {
-      closeSync2(descriptor2);
-    }
-  }
-  assertSecureParentDirectory(dirname2(path));
-  const before = lstatSync2(path);
-  assertRegularFile(before, path, options.maxBytes);
-  const descriptor = openSync2(
-    path,
-    constants2.O_RDONLY | (constants2.O_NOFOLLOW ?? 0)
-  );
-  try {
-    let opened = fstatSync2(descriptor);
-    assertRegularFile(opened, path, options.maxBytes);
-    if (before.dev !== opened.dev || before.ino !== opened.ino) {
-      throw new Error("Local state file changed while it was being opened.");
-    }
-    assertCurrentUserOwner(opened.uid, path);
-    if (isPosix() && (opened.mode & 63) !== 0) {
-      if (options.allowInsecurePermissions) {
-      } else if (!options.repairPermissions) {
-        throw new Error("Local state file permissions are not private.");
-      } else {
-        fchmodSync(descriptor, 384);
-        opened = fstatSync2(descriptor);
-        if ((opened.mode & 63) !== 0) {
-          throw new Error("Local state file permissions could not be repaired.");
-        }
-      }
-    }
-    return readBoundedDescriptor(descriptor, options.maxBytes, options.fatalUtf8);
-  } finally {
-    closeSync2(descriptor);
-  }
-}
-function secureLocalFileMode(path) {
-  return lstatSync2(path).mode;
-}
-function assertSecurePrivateLocalDirectory(path) {
-  if (process.platform === "win32") {
-    const metadata2 = lstatSync2(path, { bigint: true });
-    assertWindowsPrivateRead(path, "directory", metadata2, metadata2);
-    return;
-  }
-  assertSecureParentDirectory(path);
-  if (isPosix() && (lstatSync2(path).mode & 63) !== 0) {
-    throw new Error("Local credential directory permissions are not private.");
-  }
-}
-function listSecureLocalDirectory(path) {
-  assertSecureDirectory(path);
-  const directory = opendirSync(path);
-  const entries = [];
-  try {
-    while (entries.length < MAX_LOCAL_DIRECTORY_ENTRIES) {
-      const entry = directory.readSync();
-      if (!entry) break;
-      entries.push(entry.name);
-    }
-  } finally {
-    directory.closeSync();
-  }
-  return entries;
-}
-function assertSecureParentDirectory(path) {
-  const metadata2 = lstatSync2(path);
-  if (metadata2.isSymbolicLink() || !metadata2.isDirectory()) {
-    throw new Error("Local state parent is not a regular directory.");
-  }
-  assertCurrentUserOwner(metadata2.uid, path);
-  if (isPosix() && (metadata2.mode & 18) !== 0) {
-    throw new Error("Local state parent is writable by another user.");
-  }
-}
-function assertSecureDirectory(path) {
-  if (process.platform === "win32") {
-    const metadata2 = lstatSync2(path, { bigint: true });
-    assertWindowsPrivateRead(path, "directory", metadata2, metadata2);
-    return;
-  }
-  assertSecureParentDirectory(path);
-}
-function assertRegularFile(metadata2, path, maxBytes) {
-  if (metadata2.isSymbolicLink() || !metadata2.isFile()) {
-    throw new Error(`Local state path is not a regular file: ${path}`);
-  }
-  if (metadata2.size > maxBytes) {
-    throw new Error("Local state file exceeds its size limit.");
-  }
-}
-function assertCurrentUserOwner(uid, path) {
-  if (isPosix() && uid !== process.getuid()) {
-    throw new Error(`Local state path is not owned by the current user: ${path}`);
-  }
-}
-function readBoundedDescriptor(descriptor, maxBytes, fatalUtf8 = false) {
-  const chunks = [];
-  let total = 0;
-  while (total <= maxBytes) {
-    const chunk = Buffer.allocUnsafe(Math.min(8 * 1024, maxBytes + 1 - total));
-    const bytesRead = readSync(descriptor, chunk, 0, chunk.length, null);
-    if (bytesRead === 0) break;
-    chunks.push(chunk.subarray(0, bytesRead));
-    total += bytesRead;
-  }
-  if (total > maxBytes) {
-    throw new Error("Local state file exceeds its size limit.");
-  }
-  const bytes = Buffer.concat(chunks, total);
-  return fatalUtf8 ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) : bytes.toString("utf8");
-}
-function isPosix() {
-  return typeof process.getuid === "function";
-}
-
-// src/configure-cli.ts
-var USAGE = "Usage: remembrance-mcp configure --stdin\n";
-var FAILURE = "Remembrance configuration could not be saved safely.\n";
-var CONFIG_DIRECTORY_NOT_PRIVATE = "config_directory_not_private";
-var NEXT_STEPS = /* @__PURE__ */ new Map([
-  [CONFIG_DIRECTORY_NOT_PRIVATE, "Remembrance configuration could not be saved safely: the ~/.config/remembrance folder is not private. Make it a real folder (not a link) that you own with mode 700, then run the setup again.\n"],
-  ["empty_key", "No key was entered. Run the setup again and paste your organization key at the prompt.\n"],
-  ["not_a_key", "That was not a Remembrance key. Copy the key, run the setup again and paste the key at the prompt.\n"],
-  ["existing_invalid", "Remembrance configuration could not be saved safely: the existing ~/.config/remembrance/config.json is not valid JSON or has a non-text apiKey, apiUrl or memberLinkToken. Fix that file or move it aside, then run the setup again.\n"]
-]);
-function isRecord3(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-async function runConfigureCli(args, options) {
-  const input = options.input ?? process.stdin;
-  const output = options.output ?? process.stdout;
-  const errorOutput = options.errorOutput ?? process.stderr;
-  if (args.length !== 1 || args[0] !== "--stdin" || input.isTTY === true) {
-    errorOutput.write(USAGE);
-    return 2;
-  }
-  try {
-    const chunks = [];
-    let total = 0;
-    for await (const chunk of input) {
-      if (!(chunk instanceof Uint8Array)) throw new Error("invalid_input");
-      total += chunk.byteLength;
-      if (total > MAX_LOCAL_CONFIG_BYTES) throw new Error("input_too_large");
-      chunks.push(chunk);
-    }
-    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Buffer.concat(chunks));
-    const value = JSON.parse(text);
-    if (!isRecord3(value) || Object.keys(value).sort().join(",") !== "apiKey,apiUrl" || typeof value.apiKey !== "string") throw new Error("invalid_input");
-    if (!value.apiKey.trim()) throw new Error("empty_key");
-    const apiKey = value.apiKey.trim();
-    new Headers({ "x-remembrance-api-key": apiKey });
-    if (/[\s()[\]{}<>]/.test(apiKey)) throw new Error("not_a_key");
-    const env = options.env ?? process.env;
-    const url = normalizeApiUrl(value.apiUrl, {
-      REMEMBRANCE_ALLOW_PRIVATE_REGISTRY: env.REMEMBRANCE_ALLOW_PRIVATE_REGISTRY
-    });
-    if (url.issue !== null) throw new Error("invalid_input");
-    await options.writeSecureLocalConfig(remembranceConfigPath(env), (existing) => {
-      let prior = {};
-      if (existing !== null) {
-        if (Buffer.byteLength(existing, "utf8") > MAX_LOCAL_CONFIG_BYTES) throw new Error("existing_too_large");
-        let parsed = null;
-        try {
-          parsed = JSON.parse(existing);
-        } catch {
-        }
-        if (!isRecord3(parsed)) throw new Error("existing_invalid");
-        for (const key2 of ["apiKey", "apiUrl", "memberLinkToken"]) {
-          if (Object.hasOwn(parsed, key2) && typeof parsed[key2] !== "string") throw new Error("existing_invalid");
-        }
-        prior = parsed;
-      }
-      const next = `${JSON.stringify({ ...prior, apiKey, apiUrl: url.baseUrl })}
-`;
-      if (Buffer.byteLength(next, "utf8") > MAX_LOCAL_CONFIG_BYTES) throw new Error("merged_too_large");
-      return next;
-    }, { maxBytes: MAX_LOCAL_CONFIG_BYTES });
-    const npx = process.platform === "win32" ? "npx.cmd" : "npx";
-    output.write(`Remembrance configuration saved locally. Fully restart your agent, then run the connection doctor (run_connection_doctor in the agent, or ${npx} @remembrance-ai/mcp-server doctor in a terminal).
-`);
-    if (env.REMEMBRANCE_API_KEY?.trim()) {
-      output.write("The REMEMBRANCE_API_KEY environment variable is set in this terminal and takes priority over the saved key. Remove it from your shell profile (or unset it) to use the saved key.\n");
-    }
-    return 0;
-  } catch (error) {
-    errorOutput.write(error instanceof Error && NEXT_STEPS.get(error.message) || FAILURE);
-    return 1;
-  }
-}
-
 // ../codex-plugin/scripts/windows-private-create.mjs
-import { closeSync as closeSync3, constants as constants3, fstatSync as fstatSync3, lstatSync as lstatSync3, openSync as openSync3, rmdirSync, unlinkSync } from "node:fs";
+import { closeSync as closeSync2, constants as constants2, fstatSync as fstatSync2, lstatSync as lstatSync2, openSync as openSync2, rmdirSync, unlinkSync } from "node:fs";
 import { open } from "node:fs/promises";
-import { dirname as dirname3, isAbsolute, normalize as normalize2 } from "node:path";
+import { dirname as dirname2, isAbsolute, normalize as normalize2 } from "node:path";
 var MAX_CREATED_DIRECTORIES = 16;
 var refuse3 = () => {
   throw new Error("Windows private storage protection could not be verified.");
@@ -27180,14 +27162,14 @@ function correctType(stat, kind) {
   return !stat.isSymbolicLink() && (kind === "directory" ? stat.isDirectory() : stat.isFile());
 }
 function bindDirectory(entry) {
-  const before = lstatSync3(entry.path, { bigint: true });
+  const before = lstatSync2(entry.path, { bigint: true });
   if (!correctType(before, "directory")) refuse3();
-  const fd = openSync3(entry.path, constants3.O_RDONLY | (constants3.O_NOFOLLOW ?? 0));
+  const fd = openSync2(entry.path, constants2.O_RDONLY | (constants2.O_NOFOLLOW ?? 0));
   try {
-    assertWindowsFileIdentity(entry, before, fstatSync3(fd, { bigint: true }));
-    assertWindowsFileIdentity(entry, before, lstatSync3(entry.path, { bigint: true }));
+    assertWindowsFileIdentity(entry, before, fstatSync2(fd, { bigint: true }));
+    assertWindowsFileIdentity(entry, before, lstatSync2(entry.path, { bigint: true }));
   } finally {
-    closeSync3(fd);
+    closeSync2(fd);
   }
 }
 function inspectPrivateDirectory(path) {
@@ -27197,7 +27179,7 @@ function inspectPrivateDirectory(path) {
   return entry;
 }
 function createEmptyFile(path) {
-  const parent = inspectPrivateDirectory(dirname3(path));
+  const parent = inspectPrivateDirectory(dirname2(path));
   const created = createWindowsPrivatePath({ path, kind: "file" }, parent);
   if (!created || created.created !== true || created.entry.path !== path || created.entry.kind !== "file" || created.entry.privacy !== "private") refuse3();
   return created;
@@ -27210,7 +27192,7 @@ function validateFile(created, before, opened, after) {
 }
 function removeOwnedEmptyFile(path, entry) {
   try {
-    const metadata2 = lstatSync3(path, { bigint: true });
+    const metadata2 = lstatSync2(path, { bigint: true });
     if (same(entry, metadata2) && correctType(metadata2, "file") && metadata2.size === 0n && metadata2.nlink === 1n) unlinkSync(path);
   } catch {
   }
@@ -27219,13 +27201,13 @@ function openWindowsPrivateFileSync(value) {
   const path = checkedPath(value), created = createEmptyFile(path);
   let descriptor;
   try {
-    const before = lstatSync3(path, { bigint: true });
-    descriptor = openSync3(path, constants3.O_RDWR | (constants3.O_NOFOLLOW ?? 0));
-    validateFile(created, before, fstatSync3(descriptor, { bigint: true }), lstatSync3(path, { bigint: true }));
+    const before = lstatSync2(path, { bigint: true });
+    descriptor = openSync2(path, constants2.O_RDWR | (constants2.O_NOFOLLOW ?? 0));
+    validateFile(created, before, fstatSync2(descriptor, { bigint: true }), lstatSync2(path, { bigint: true }));
     return descriptor;
   } catch (error) {
     if (descriptor !== void 0) try {
-      closeSync3(descriptor);
+      closeSync2(descriptor);
     } catch {
     }
     removeOwnedEmptyFile(path, created.entry);
@@ -27236,9 +27218,9 @@ async function openWindowsPrivateFile(value) {
   const path = checkedPath(value), created = createEmptyFile(path);
   let handle;
   try {
-    const before = lstatSync3(path, { bigint: true });
-    handle = await open(path, constants3.O_RDWR | (constants3.O_NOFOLLOW ?? 0));
-    validateFile(created, before, await handle.stat({ bigint: true }), lstatSync3(path, { bigint: true }));
+    const before = lstatSync2(path, { bigint: true });
+    handle = await open(path, constants2.O_RDWR | (constants2.O_NOFOLLOW ?? 0));
+    validateFile(created, before, await handle.stat({ bigint: true }), lstatSync2(path, { bigint: true }));
     return handle;
   } catch (error) {
     await handle?.close().catch(() => {
@@ -27252,14 +27234,14 @@ function ensureWindowsPrivateDirectorySync(value) {
   let cursor = target;
   while (true) {
     try {
-      const stat = lstatSync3(cursor, { bigint: true });
+      const stat = lstatSync2(cursor, { bigint: true });
       if (!correctType(stat, "directory")) refuse3();
       break;
     } catch (error) {
       if (!absent(error)) throw error;
       missing3.push(cursor);
       if (missing3.length > MAX_CREATED_DIRECTORIES) refuse3();
-      const parent2 = dirname3(cursor);
+      const parent2 = dirname2(cursor);
       if (parent2 === cursor) refuse3();
       cursor = parent2;
     }
@@ -27289,7 +27271,7 @@ function ensureWindowsPrivateDirectorySync(value) {
   } catch (error) {
     for (const entry of created.reverse()) {
       try {
-        const stat = lstatSync3(entry.path, { bigint: true });
+        const stat = lstatSync2(entry.path, { bigint: true });
         if (same(entry, stat) && correctType(stat, "directory")) rmdirSync(entry.path);
       } catch {
       }
@@ -27301,19 +27283,2021 @@ async function ensureWindowsPrivateDirectory(path) {
   ensureWindowsPrivateDirectorySync(path);
 }
 
+// ../codex-plugin/scripts/feedback-disposition.mjs
+import { createHash as createHash2, randomBytes } from "node:crypto";
+import {
+  chmodSync,
+  closeSync as closeSync3,
+  constants as constants3,
+  fstatSync as fstatSync3,
+  fsyncSync,
+  lstatSync as lstatSync3,
+  mkdirSync,
+  openSync as openSync3,
+  opendirSync,
+  readSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from "node:fs";
+import { homedir, tmpdir as tmpdir3, userInfo, platform } from "node:os";
+import { dirname as dirname3, join as join2 } from "node:path";
+var FEEDBACK_DENIAL_VERSION = "feedback-denial-acknowledgement-v1";
+var FEEDBACK_DENIAL_SUBDIRECTORY = "feedback-denials";
+var FEEDBACK_DENIAL_RETENTION_MS = 14 * 24 * 60 * 60 * 1e3;
+var MAX_FEEDBACK_IDENTIFIER_LENGTH = 512;
+var MAX_FEEDBACK_DENIAL_MARKER_BYTES = 1024;
+var MAX_FEEDBACK_DENIAL_MARKERS = 512;
+var MARKER_NAME_PATTERN = /^[a-f0-9]{64}\.json$/u;
+var FeedbackDenialStorageError = class extends Error {
+  constructor() {
+    super("The host-policy denial acknowledgement could not be persisted.");
+    this.name = "FeedbackDenialStorageError";
+    this.code = "feedback_denial_acknowledgement_failed";
+    this.status = "acknowledgement_failed";
+    this.acknowledged = false;
+    this.submitted = false;
+    this.local_only = true;
+  }
+};
+function normalizeInput(input) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const keys = Object.keys(input).sort();
+  const expectedKeys = input.tool === "submit_feedback" ? ["query_id", "reason", "result_id", "tool"] : ["query_id", "reason", "tool"];
+  if (keys.length !== expectedKeys.length || keys.some((key2, index) => key2 !== expectedKeys[index]) || !["submit_query_feedback", "submit_feedback"].includes(input.tool) || input.reason !== "host_policy_denied" || !validIdentifier(input.query_id)) {
+    return null;
+  }
+  if (input.tool === "submit_feedback") {
+    if (!validIdentifier(input.result_id)) return null;
+    return {
+      tool: input.tool,
+      query_id: input.query_id,
+      result_id: input.result_id,
+      reason: input.reason
+    };
+  }
+  if ("result_id" in input) return null;
+  return {
+    tool: input.tool,
+    query_id: input.query_id,
+    reason: input.reason
+  };
+}
+function validIdentifier(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= MAX_FEEDBACK_IDENTIFIER_LENGTH;
+}
+function exactEventDigest(input) {
+  const fields2 = [input.tool, input.query_id, input.result_id ?? ""];
+  const hash = createHash2("sha256");
+  for (const field of fields2) {
+    const bytes = Buffer.from(field, "utf8");
+    hash.update(String(bytes.length), "utf8");
+    hash.update(":", "utf8");
+    hash.update(bytes);
+    hash.update(";", "utf8");
+  }
+  return hash.digest("hex");
+}
+function localUsageOwnerId() {
+  const uid = currentUserId();
+  if (uid !== null) return `uid-${uid}`;
+  return `home-${createHash2("sha256").update(homedir()).digest("hex").slice(0, 16)}`;
+}
+function currentUserId() {
+  try {
+    const uid = userInfo().uid;
+    if (Number.isSafeInteger(uid) && uid >= 0) return uid;
+  } catch {
+  }
+  return null;
+}
+function usageDirectory(env) {
+  return env?.REMEMBRANCE_USAGE_DIR ? String(env.REMEMBRANCE_USAGE_DIR) : join2(tmpdir3(), `remembrance-usage-${localUsageOwnerId()}`);
+}
+function markerDirectory(env) {
+  return join2(usageDirectory(env), FEEDBACK_DENIAL_SUBDIRECTORY);
+}
+function markerPath(input, env) {
+  return join2(markerDirectory(env), `${exactEventDigest(input)}.json`);
+}
+function isPosix() {
+  return currentUserId() !== null;
+}
+function assertCurrentOwner(uid) {
+  const currentUid = currentUserId();
+  if (currentUid !== null && uid !== currentUid) {
+    throw new Error("Local state is not owned by the current user.");
+  }
+}
+function ensurePrivateDirectory(path) {
+  if (platform() === "win32") {
+    ensureWindowsPrivateDirectorySync(path);
+    return;
+  }
+  mkdirSync(path, { recursive: true, mode: 448 });
+  const metadata2 = lstatSync3(path);
+  if (metadata2.isSymbolicLink() || !metadata2.isDirectory()) {
+    throw new Error("Local state is not a regular directory.");
+  }
+  assertCurrentOwner(metadata2.uid);
+  if (isPosix() && (metadata2.mode & 63) !== 0) {
+    chmodSync(path, 448);
+    const repaired = lstatSync3(path);
+    assertCurrentOwner(repaired.uid);
+    if ((repaired.mode & 63) !== 0) {
+      throw new Error("Local state directory permissions are not private.");
+    }
+  }
+}
+function assertPrivateDirectory(path) {
+  if (platform() === "win32") {
+    const before = lstatSync3(path, { bigint: true });
+    if (before.isSymbolicLink() || !before.isDirectory()) throw new Error("Local state is not a regular directory.");
+    const descriptor = openSync3(path, constants3.O_RDONLY | (constants3.O_NOFOLLOW ?? 0));
+    try {
+      assertWindowsPrivateRead(path, "directory", before, fstatSync3(descriptor, { bigint: true }));
+    } finally {
+      closeSync3(descriptor);
+    }
+    return;
+  }
+  const metadata2 = lstatSync3(path);
+  if (metadata2.isSymbolicLink() || !metadata2.isDirectory()) {
+    throw new Error("Local state is not a regular directory.");
+  }
+  assertCurrentOwner(metadata2.uid);
+  if (isPosix() && (metadata2.mode & 18) !== 0) {
+    throw new Error("Local state directory is writable by another user.");
+  }
+}
+function assertPrivateMarker(metadata2) {
+  if (metadata2.isSymbolicLink() || !metadata2.isFile() || metadata2.size > MAX_FEEDBACK_DENIAL_MARKER_BYTES) {
+    throw new Error("Local state marker is unsafe.");
+  }
+  assertCurrentOwner(metadata2.uid);
+  if (isPosix() && (metadata2.mode & 63) !== 0) {
+    throw new Error("Local state marker permissions are not private.");
+  }
+}
+function readBoundedDescriptor(descriptor) {
+  const chunks = [];
+  let total = 0;
+  while (total <= MAX_FEEDBACK_DENIAL_MARKER_BYTES) {
+    const chunk = Buffer.allocUnsafe(
+      Math.min(1024, MAX_FEEDBACK_DENIAL_MARKER_BYTES + 1 - total)
+    );
+    const bytesRead = readSync(descriptor, chunk, 0, chunk.length, null);
+    if (bytesRead === 0) break;
+    chunks.push(chunk.subarray(0, bytesRead));
+    total += bytesRead;
+  }
+  if (total > MAX_FEEDBACK_DENIAL_MARKER_BYTES) {
+    throw new Error("Local state marker exceeds its size limit.");
+  }
+  return Buffer.concat(chunks, total).toString("utf8");
+}
+function readMarker(path, expectedDigest) {
+  if (platform() === "win32") return withWindowsPrivateReadOperation([
+    { path: dirname3(dirname3(path)), kind: "directory" },
+    { path: dirname3(path), kind: "directory" },
+    { path, kind: "file" }
+  ], () => readMarkerChecked(path, expectedDigest));
+  return readMarkerChecked(path, expectedDigest);
+}
+function readMarkerChecked(path, expectedDigest, validatedMetadata = null) {
+  assertPrivateDirectory(dirname3(dirname3(path)));
+  assertPrivateDirectory(dirname3(path));
+  const windows = platform() === "win32";
+  const before = windows ? lstatSync3(path, { bigint: true }) : lstatSync3(path);
+  assertPrivateMarker(before);
+  const descriptor = openSync3(
+    path,
+    constants3.O_RDONLY | (constants3.O_NOFOLLOW ?? 0)
+  );
+  try {
+    const opened = windows ? fstatSync3(descriptor, { bigint: true }) : fstatSync3(descriptor);
+    assertPrivateMarker(opened);
+    if (windows) assertWindowsPrivateRead(path, "file", before, opened);
+    if (before.dev !== opened.dev || before.ino !== opened.ino) {
+      throw new Error("Local state marker changed while opening.");
+    }
+    const parsed = JSON.parse(readBoundedDescriptor(descriptor));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.version !== FEEDBACK_DENIAL_VERSION || parsed.event_digest !== `sha256:${expectedDigest}` || typeof parsed.acknowledged_at !== "string" || typeof parsed.expires_at !== "string" || !Number.isFinite(Date.parse(parsed.acknowledged_at)) || !Number.isFinite(Date.parse(parsed.expires_at))) {
+      throw new Error("Local state marker is malformed.");
+    }
+    if (validatedMetadata && windows) {
+      const after = fstatSync3(descriptor, { bigint: true });
+      if (sameMarkerTuple(opened, after) && opened.nlink === 1n) validatedMetadata(markerTuple(opened));
+    }
+    return parsed;
+  } finally {
+    closeSync3(descriptor);
+  }
+}
+var MARKER_IDENTITY_FIELDS = ["dev", "ino", "mode", "uid", "gid", "size", "nlink", "mtimeNs", "ctimeNs", "birthtimeNs"];
+function markerTuple(metadata2) {
+  return Object.freeze(Object.fromEntries(MARKER_IDENTITY_FIELDS.map((field) => [field, metadata2[field]])));
+}
+function sameMarkerTuple(first, second) {
+  return MARKER_IDENTITY_FIELDS.every((field) => typeof first[field] === "bigint" && first[field] === second[field]);
+}
+function ownedExpiryCandidate(metadata2, expected) {
+  return metadata2.isFile() && !metadata2.isSymbolicLink() && metadata2.nlink === 1n && sameMarkerTuple(expected, metadata2);
+}
+function flushWindowsExpiredMarkers(directory, expectedDirectory, candidates) {
+  if (candidates.length === 0) return 0;
+  const before = lstatSync3(directory, { bigint: true });
+  const parent = openSync3(directory, constants3.O_RDONLY | (constants3.O_NOFOLLOW ?? 0));
+  let removed = 0;
+  try {
+    const opened = fstatSync3(parent, { bigint: true });
+    assertWindowsPrivateRead(directory, "directory", before, opened);
+    const checkParent = () => {
+      const current = lstatSync3(directory, { bigint: true }), held = fstatSync3(parent, { bigint: true });
+      if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== expectedDirectory.dev || current.ino !== expectedDirectory.ino || held.dev !== current.dev || held.ino !== current.ino) throw new Error("Local acknowledgement parent changed.");
+    };
+    checkParent();
+    for (const candidate of candidates) {
+      checkParent();
+      let descriptor;
+      try {
+        if (!ownedExpiryCandidate(lstatSync3(candidate.path, { bigint: true }), candidate.metadata)) continue;
+        descriptor = openSync3(candidate.path, constants3.O_RDONLY | (constants3.O_NOFOLLOW ?? 0));
+        if (!ownedExpiryCandidate(fstatSync3(descriptor, { bigint: true }), candidate.metadata)) continue;
+      } catch {
+        continue;
+      } finally {
+        if (descriptor !== void 0) closeSync3(descriptor);
+      }
+      checkParent();
+      try {
+        if (!ownedExpiryCandidate(lstatSync3(candidate.path, { bigint: true }), candidate.metadata)) continue;
+        rmSync(candidate.path, { force: true });
+        removed += 1;
+      } catch {
+      }
+    }
+    checkParent();
+    return removed;
+  } finally {
+    closeSync3(parent);
+  }
+}
+function removeExpiredMarker(path, marker, now) {
+  if (Date.parse(marker.expires_at) > now) return false;
+  rmSync(path, { force: true });
+  return true;
+}
+function windowsPrivateDirectorySnapshot(directory) {
+  if (platform() !== "win32") return [];
+  try {
+    return readdirSync(directory);
+  } catch {
+    return [];
+  }
+}
+function cleanupExpiredMarkers(directory, now) {
+  const windows = platform() === "win32";
+  const expectedDirectory = windows ? lstatSync3(directory, { bigint: true }) : null;
+  const expired = [];
+  const handle = opendirSync(directory);
+  let markerCount = 0;
+  let visited = 0;
+  try {
+    withWindowsPrivateReadOperation([{ path: dirname3(directory), kind: "directory" }], () => withWindowsPrivateDirectoryReadOperation(directory, windowsPrivateDirectorySnapshot(directory), () => {
+      while (visited <= MAX_FEEDBACK_DENIAL_MARKERS) {
+        const entry = handle.readSync();
+        if (!entry) break;
+        visited += 1;
+        if (!entry.isFile() || !MARKER_NAME_PATTERN.test(entry.name)) continue;
+        markerCount += 1;
+        const digest3 = entry.name.slice(0, -".json".length);
+        const path = join2(directory, entry.name);
+        try {
+          if (windows) {
+            let metadata2 = null;
+            const marker = readMarkerChecked(path, digest3, (verified) => {
+              metadata2 = verified;
+            });
+            if (Date.parse(marker.expires_at) <= now && metadata2 && expired.length < MAX_FEEDBACK_DENIAL_MARKERS) expired.push({ path, metadata: metadata2 });
+          } else if (removeExpiredMarker(path, readMarkerChecked(path, digest3), now)) {
+            markerCount -= 1;
+          }
+        } catch {
+        }
+      }
+    }));
+    if (windows) markerCount -= flushWindowsExpiredMarkers(directory, expectedDirectory, expired);
+    if (visited > MAX_FEEDBACK_DENIAL_MARKERS) {
+      throw new Error("Local acknowledgement storage exceeds its entry limit.");
+    }
+  } finally {
+    handle.closeSync();
+  }
+  if (markerCount >= MAX_FEEDBACK_DENIAL_MARKERS) {
+    throw new Error("Local acknowledgement storage is full.");
+  }
+}
+function writeMarkerAtomically(path, marker) {
+  const temporaryPath = `${path}.${randomBytes(8).toString("hex")}.tmp`;
+  let descriptor, owned;
+  try {
+    descriptor = platform() === "win32" ? openWindowsPrivateFileSync(temporaryPath) : openSync3(
+      temporaryPath,
+      constants3.O_WRONLY | constants3.O_CREAT | constants3.O_EXCL | (constants3.O_NOFOLLOW ?? 0),
+      384
+    );
+    owned = fstatSync3(descriptor, { bigint: true });
+    writeFileSync(descriptor, `${JSON.stringify(marker)}
+`, {
+      encoding: "utf8"
+    });
+    fsyncSync(descriptor);
+    closeSync3(descriptor);
+    descriptor = void 0;
+    renameSync(temporaryPath, path);
+  } catch (error) {
+    if (descriptor !== void 0) {
+      try {
+        closeSync3(descriptor);
+      } catch {
+      }
+    }
+    try {
+      if (owned) {
+        const current = lstatSync3(temporaryPath, { bigint: true });
+        if (current.isFile() && !current.isSymbolicLink() && current.dev === owned.dev && current.ino === owned.ino && current.nlink === 1n && current.size === 0n) rmSync(temporaryPath, { force: true });
+      }
+    } catch {
+    }
+    throw error;
+  }
+}
+function acknowledgeFeedbackDenial(input, env = process.env) {
+  const normalized2 = normalizeInput(input);
+  if (!normalized2) {
+    throw new TypeError("Invalid feedback denial acknowledgement input.");
+  }
+  const digest3 = exactEventDigest(normalized2);
+  const directory = markerDirectory(env);
+  const path = markerPath(normalized2, env);
+  const now = Date.now();
+  try {
+    ensurePrivateDirectory(usageDirectory(env));
+    ensurePrivateDirectory(directory);
+    cleanupExpiredMarkers(directory, now);
+    try {
+      const existing = readMarker(path, digest3);
+      if (Date.parse(existing.expires_at) > now) {
+        return {
+          status: "acknowledged_host_denial",
+          acknowledged: true,
+          submitted: false,
+          local_only: true,
+          already_acknowledged: true,
+          expires_at: existing.expires_at
+        };
+      }
+      rmSync(path, { force: true });
+    } catch (error) {
+      if (error?.code !== "ENOENT") throw error;
+    }
+    const acknowledgedAt = new Date(now).toISOString();
+    const expiresAt = new Date(
+      now + FEEDBACK_DENIAL_RETENTION_MS
+    ).toISOString();
+    writeMarkerAtomically(path, {
+      version: FEEDBACK_DENIAL_VERSION,
+      event_digest: `sha256:${digest3}`,
+      acknowledged_at: acknowledgedAt,
+      expires_at: expiresAt
+    });
+    const persisted = readMarker(path, digest3);
+    if (Date.parse(persisted.expires_at) <= now) {
+      throw new Error("Local acknowledgement expired before persistence.");
+    }
+    return {
+      status: "acknowledged_host_denial",
+      acknowledged: true,
+      submitted: false,
+      local_only: true,
+      already_acknowledged: false,
+      expires_at: persisted.expires_at
+    };
+  } catch (error) {
+    throw new FeedbackDenialStorageError();
+  }
+}
+
+// ../codex-plugin/scripts/pending-action-payload.mjs
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash as createHash3,
+  randomBytes as randomBytes2
+} from "node:crypto";
+import {
+  closeSync as closeSync4,
+  constants as constants4,
+  fstatSync as fstatSync4,
+  lstatSync as lstatSync4,
+  openSync as openSync4,
+  readSync as readSync2,
+  readdirSync as readdirSync2
+} from "node:fs";
+import { homedir as homedir2, tmpdir as tmpdir4, userInfo as userInfo2, platform as platform2 } from "node:os";
+import { join as join3 } from "node:path";
+var RESUPPLY_ENVELOPE_VERSION = "completion-resupply-envelope-v1";
+var OBLIGATION_VERSION = "completion-obligation-v1";
+var OBLIGATION_MAX_BYTES = 12 * 1024;
+var LEDGER_ENTRY_LIMIT = 256;
+var KEY_SOURCES = /* @__PURE__ */ new Set(["os_keychain", "mode_0600_file"]);
+var RETAINED_KINDS = /* @__PURE__ */ new Set(["remembrance_followup", "capture_next_action"]);
+var HEX16 = /^[a-f0-9]{16}$/u;
+var BASE64URL = /^[A-Za-z0-9_-]+$/u;
+var ResupplyError = class extends Error {
+  constructor(code) {
+    super(`Retained payload unavailable: ${code}.`);
+    this.name = "ResupplyError";
+    this.code = code;
+  }
+};
+function resupplyPayloadDigest(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return null;
+  }
+  try {
+    const normalized2 = JSON.parse(JSON.stringify(payload));
+    delete normalized2.verified_attestation;
+    return `sha256:${createHash3("sha256").update(JSON.stringify(sortKeys(normalized2)), "utf8").digest("hex")}`;
+  } catch {
+    return null;
+  }
+}
+function sortKeys(value) {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value && typeof value === "object") {
+    return Object.keys(value).sort().reduce((result, key2) => {
+      result[key2] = sortKeys(value[key2]);
+      return result;
+    }, {});
+  }
+  return value;
+}
+function envelopeAad(obligation) {
+  return Buffer.from(
+    JSON.stringify({
+      version: RESUPPLY_ENVELOPE_VERSION,
+      obligation_id: obligation.id,
+      payload_digest: obligation.payload_digest
+    }),
+    "utf8"
+  );
+}
+function normalizeResupplyEnvelope(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== RESUPPLY_ENVELOPE_VERSION || value.algorithm !== "aes-256-gcm" || !KEY_SOURCES.has(value.key_source) || !base64urlOfLength(value.nonce, 12) || !base64urlOfLength(value.auth_tag, 16) || typeof value.ciphertext !== "string" || !BASE64URL.test(value.ciphertext)) {
+    return null;
+  }
+  return {
+    version: value.version,
+    algorithm: value.algorithm,
+    key_source: value.key_source,
+    nonce: value.nonce,
+    ciphertext: value.ciphertext,
+    auth_tag: value.auth_tag
+  };
+}
+function base64urlOfLength(value, bytes) {
+  return typeof value === "string" && BASE64URL.test(value) && Buffer.from(value, "base64url").length === bytes;
+}
+function openResupplyEnvelope(obligation, key2) {
+  const envelope2 = normalizeResupplyEnvelope(
+    obligation?.local_resupply_envelope
+  );
+  if (!envelope2) throw new ResupplyError("envelope_invalid");
+  let text;
+  try {
+    const decipher = createDecipheriv(
+      "aes-256-gcm",
+      key2,
+      Buffer.from(envelope2.nonce, "base64url")
+    );
+    decipher.setAAD(envelopeAad(obligation));
+    decipher.setAuthTag(Buffer.from(envelope2.auth_tag, "base64url"));
+    text = Buffer.concat([
+      decipher.update(Buffer.from(envelope2.ciphertext, "base64url")),
+      decipher.final()
+    ]).toString("utf8");
+  } catch {
+    throw new ResupplyError("decryption_failed");
+  }
+  let payload;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new ResupplyError("decryption_failed");
+  }
+  if (resupplyPayloadDigest(payload) !== obligation.payload_digest || !RETAINED_KINDS.has(obligation.kind) || obligation.id !== `${obligation.kind}:${obligation.payload_digest}`) {
+    throw new ResupplyError("digest_mismatch");
+  }
+  return payload;
+}
+function usageDirectory2(env) {
+  return env?.REMEMBRANCE_USAGE_DIR ? String(env.REMEMBRANCE_USAGE_DIR) : join3(tmpdir4(), `remembrance-usage-${localUsageOwnerId2()}`);
+}
+function stateRoot(env, homeDirectory = homedir2()) {
+  const configured = String(env?.XDG_STATE_HOME ?? "").trim();
+  return configured || join3(homeDirectory, ".local", "state");
+}
+function retainedLedgerRoot(env, homeDirectory = homedir2()) {
+  return join3(
+    stateRoot(env, homeDirectory),
+    "remembrance",
+    "private-learning-lifecycle",
+    "retained"
+  );
+}
+function retainedRootsUsable(env, homeDirectory = homedir2(), { retained = true } = {}) {
+  const lifecycle = join3(
+    stateRoot(env, homeDirectory),
+    "remembrance",
+    "private-learning-lifecycle"
+  );
+  for (const path of retained ? [lifecycle, join3(lifecycle, "retained")] : [lifecycle]) {
+    try {
+      assertPrivateDirectory2(path);
+    } catch (error) {
+      return error?.code === "ENOENT";
+    }
+  }
+  return true;
+}
+function currentUserId2() {
+  try {
+    const uid = userInfo2().uid;
+    if (Number.isSafeInteger(uid) && uid >= 0) return uid;
+  } catch {
+  }
+  return null;
+}
+function localUsageOwnerId2() {
+  const uid = currentUserId2();
+  if (uid !== null) return `uid-${uid}`;
+  return `home-${createHash3("sha256").update(homedir2()).digest("hex").slice(0, 16)}`;
+}
+function assertOwned(metadata2) {
+  const uid = currentUserId2();
+  if (uid !== null && metadata2.uid !== uid) {
+    throw new Error("Local state is not owned by the current user.");
+  }
+}
+function assertPrivateDirectory2(path, defaultHookLedgers = false) {
+  if (platform2() === "win32") {
+    let before, descriptor;
+    try {
+      before = lstatSync4(path, { bigint: true });
+      if (before.isSymbolicLink() || !before.isDirectory()) throw windowsProtectionRefusal();
+      descriptor = openSync4(path, constants4.O_RDONLY | (constants4.O_NOFOLLOW ?? 0));
+      const opened = fstatSync4(descriptor, { bigint: true });
+      if (defaultHookLedgers) assertWindowsHookLedgerRoot(path, before, opened);
+      else assertWindowsPrivateRead(path, "directory", before, opened);
+    } catch (error) {
+      if (error?.code === "ENOENT" && !(defaultHookLedgers && before)) throw error;
+      throw windowsProtectionRefusal();
+    } finally {
+      if (descriptor !== void 0) closeSync4(descriptor);
+    }
+    return;
+  }
+  const metadata2 = lstatSync4(path);
+  if (metadata2.isSymbolicLink() || !metadata2.isDirectory()) {
+    throw new Error("Local state is not a regular directory.");
+  }
+  assertOwned(metadata2);
+  if (currentUserId2() !== null && (metadata2.mode & 18) !== 0) {
+    throw new Error("Local state directory is writable by another user.");
+  }
+}
+var UNSAFE_RECORD = "REMEMBRANCE_UNSAFE_RECORD";
+var unsafeRecord = (message, access = false) => Object.assign(new Error(message), { code: UNSAFE_RECORD, access });
+var windowsProtectionRefusal = () => Object.assign(
+  unsafeRecord("Windows local state protection could not be verified.", true),
+  { localProtectionUnverified: true }
+);
+function assertPrivateRecord(metadata2, maxBytes = OBLIGATION_MAX_BYTES) {
+  if (metadata2.isSymbolicLink() || !metadata2.isFile() || metadata2.size > maxBytes) {
+    throw unsafeRecord("Local state record is unsafe.");
+  }
+  const uid = currentUserId2();
+  if (uid !== null && metadata2.uid !== uid) {
+    throw unsafeRecord("Local state is not owned by the current user.", true);
+  }
+  if (uid !== null && (metadata2.mode & 63) !== 0) {
+    throw unsafeRecord("Local state record permissions are not private.", true);
+  }
+}
+function readRecord(path) {
+  return JSON.parse(readRecordText(path, OBLIGATION_MAX_BYTES));
+}
+function readRecordText(path, maxBytes) {
+  try {
+    return readRecordTextChecked(path, maxBytes);
+  } catch (error) {
+    if (platform2() === "win32" && error?.code !== "ENOENT") {
+      if (error?.code === UNSAFE_RECORD) {
+        error.localProtectionUnverified = true;
+        throw error;
+      }
+      throw windowsProtectionRefusal();
+    }
+    throw error;
+  }
+}
+function readRecordTextChecked(path, maxBytes) {
+  const windows = platform2() === "win32";
+  const before = windows ? lstatSync4(path, { bigint: true }) : lstatSync4(path);
+  assertPrivateRecord(before, maxBytes);
+  const descriptor = openSync4(
+    path,
+    constants4.O_RDONLY | (constants4.O_NOFOLLOW ?? 0)
+  );
+  try {
+    const opened = windows ? fstatSync4(descriptor, { bigint: true }) : fstatSync4(descriptor);
+    assertPrivateRecord(opened, maxBytes);
+    if (windows) {
+      try {
+        assertWindowsPrivateRead(path, "file", before, opened);
+      } catch {
+        throw windowsProtectionRefusal();
+      }
+    }
+    if (before.dev !== opened.dev || before.ino !== opened.ino) {
+      throw new Error("Local state record changed while opening.");
+    }
+    const chunks = [];
+    let total = 0;
+    while (total <= maxBytes) {
+      const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1 - total));
+      const read2 = readSync2(descriptor, chunk, 0, chunk.length, null);
+      if (read2 === 0) break;
+      chunks.push(chunk.subarray(0, read2));
+      total += read2;
+    }
+    if (total > maxBytes) {
+      throw new Error("Local state record exceeds its size limit.");
+    }
+    return Buffer.concat(chunks, total).toString("utf8");
+  } finally {
+    closeSync4(descriptor);
+  }
+}
+var GUIDANCE = {
+  remembrance_followup: {
+    retrieved: {
+      first_hand: "Nothing was sent. Call submit_remembrance with exactly this payload, unchanged, to complete the pending action.",
+      second_hand: "Nothing was sent. A subagent earned this action and left it unpaid when it exited: submit it unchanged with submit_remembrance only if it is reusable, otherwise decline it with decline_pending_action.",
+      subagent_identity_unavailable: "Nothing was sent. The host did not say whether you or a subagent earned this action: submit it unchanged with submit_remembrance only if it is reusable, otherwise decline it with decline_pending_action.",
+      pre_agent_keying: "Nothing was sent. An earlier client recorded this action for the whole session, so a subagent may have earned it: submit it unchanged with submit_remembrance only if it is reusable, otherwise decline it with decline_pending_action."
+    },
+    envelope_invalid: "The retained payload is malformed and is not returned. Submit it only if you still hold it verbatim, otherwise decline the action.",
+    unavailable: "The payload is retained, encrypted, but the local private-learning key cannot be read now. Retry after it is available (for example once the login keychain is unlocked); otherwise submit it only if you still hold it verbatim, or decline the action.",
+    refused: "The retained payload does not match its recorded digest and is not returned. Submit it only if you still hold it verbatim, otherwise decline the action.",
+    not_retained: "This action's payload was never kept on this machine. Submit it only if you still hold it verbatim, otherwise decline the action."
+  },
+  capture_next_action: {
+    retrieved: {
+      first_hand: "Nothing was recorded or applied. Call record_preference with exactly these arguments, unchanged, to complete the pending action.",
+      second_hand: "Nothing was recorded or applied. A subagent captured this preference and left it unrecorded when it exited: call record_preference with exactly these arguments only if the user stated this preference, otherwise decline it with decline_pending_action.",
+      subagent_identity_unavailable: "Nothing was recorded or applied. The host did not say whether you or a subagent captured this preference: call record_preference with exactly these arguments only if the user stated this preference, otherwise decline it with decline_pending_action.",
+      pre_agent_keying: "Nothing was recorded or applied. An earlier client recorded this action for the whole session, so a subagent may have captured it: call record_preference with exactly these arguments only if the user stated this preference, otherwise decline it with decline_pending_action."
+    },
+    envelope_invalid: "The retained arguments are malformed and are not returned. Call record_preference only with arguments you still hold verbatim, otherwise decline the action.",
+    unavailable: "The arguments are retained, encrypted, but the local private-learning key cannot be read now. Retry after it is available (for example once the login keychain is unlocked); otherwise call record_preference only with arguments you still hold verbatim, or decline the action.",
+    refused: "The retained arguments do not match their recorded digest and are not returned. Call record_preference only with arguments you still hold verbatim, otherwise decline the action.",
+    not_retained: "This action's arguments were never kept on this machine. Call record_preference only with arguments you still hold verbatim, otherwise decline the action."
+  }
+};
+function recordProvenance(record4, transferred) {
+  if (transferred) return "second_hand";
+  if (record4.subagent_identity === "unavailable") {
+    return "subagent_identity_unavailable";
+  }
+  return record4.agent_keyed === true ? "first_hand" : "pre_agent_keying";
+}
+function withoutPayload(status, input, extra) {
+  return {
+    status,
+    action_id: input.action_id,
+    ledger: input.ledger,
+    ...extra,
+    submitted: false,
+    local_only: true
+  };
+}
+async function readPendingActionPayload(input, env, { readKey }) {
+  const request2 = {
+    action_id: String(input?.action_id ?? ""),
+    ledger: String(input?.ledger ?? "")
+  };
+  const notFound = withoutPayload("not_found", request2, {
+    guidance: "No pending action with this action_id is retained in this ledger. It may be closed, owned by another session or agent, or never recorded; do not guess its payload."
+  });
+  if (!HEX16.test(request2.action_id) || !HEX16.test(request2.ledger)) {
+    return notFound;
+  }
+  let record4 = null;
+  const retainedUsable = retainedRootsUsable(env);
+  let protectionUnverified = platform2() === "win32" && !retainedUsable;
+  for (const directory of [
+    ...retainedUsable ? [join3(retainedLedgerRoot(env), `${request2.ledger}.obligations`)] : [],
+    join3(usageDirectory2(env), `${request2.ledger}.obligations`)
+  ]) {
+    try {
+      assertPrivateDirectory2(directory);
+      const windowsReadNames = readdirSync2(directory).sort().slice(0, LEDGER_ENTRY_LIMIT);
+      withWindowsPrivateDirectoryReadOperation(directory, windowsReadNames, () => {
+        for (const name of windowsReadNames) {
+          if (!name.startsWith(request2.action_id) || !/^[a-f0-9]{32}\.json$/u.test(name)) {
+            continue;
+          }
+          try {
+            const candidate = readRecord(join3(directory, name));
+            const idHash = createHash3("sha256").update(String(candidate?.id), "utf8").digest("hex");
+            if (candidate?.version === OBLIGATION_VERSION && RETAINED_KINDS.has(candidate.kind) && (candidate.kind !== "capture_next_action" || candidate.action_tool === "record_preference") && `${idHash.slice(0, 32)}.json` === name && Number.isFinite(Date.parse(String(candidate?.created_at ?? "")))) {
+              record4 = candidate;
+              break;
+            }
+          } catch (error) {
+            if (error?.localProtectionUnverified) protectionUnverified = true;
+          }
+        }
+      });
+    } catch (error) {
+      if (error?.localProtectionUnverified) protectionUnverified = true;
+    }
+    if (record4) break;
+  }
+  if (!record4) {
+    if (protectionUnverified) return withoutPayload("unavailable", request2, {
+      reason: "local_protection_unverified",
+      guidance: "Windows protection for retained local state could not be verified. The retained bytes are preserved. Inspect only the selected ledger/file and immediate parent numeric ownership and ACL metadata. Restore original protection only under safe scoped authority; restoring folder permissions may affect existing children and requires owner review before broader OS repair. Do not rotate keys, delete retained data, or treat repeated inspection as recovery. Retry get_pending_action_payload after authorized restoration."
+    });
+    return notFound;
+  }
+  const preference = record4.kind === "capture_next_action";
+  const guidance = GUIDANCE[record4.kind];
+  const transferred = record4.transferred_from && typeof record4.transferred_from === "object" ? {
+    agent_id: String(record4.transferred_from.agent_id ?? ""),
+    transcript_path: typeof record4.transferred_from.transcript_path === "string" ? record4.transferred_from.transcript_path : null
+  } : null;
+  const described = {
+    kind: record4.kind,
+    ...preference ? { action_tool: "record_preference" } : {
+      query_id: typeof record4.query_id === "string" ? record4.query_id : null,
+      result_id: typeof record4.result_id === "string" ? record4.result_id : null
+    },
+    provenance: recordProvenance(record4, transferred),
+    transferred_from: transferred,
+    payload_digest: record4.payload_digest
+  };
+  let payload = null;
+  if (record4.local_resupply_envelope) {
+    const envelope2 = normalizeResupplyEnvelope(record4.local_resupply_envelope);
+    if (!envelope2) {
+      return withoutPayload("refused", request2, {
+        ...described,
+        reason: "envelope_invalid",
+        guidance: guidance.envelope_invalid
+      });
+    }
+    let key2;
+    try {
+      key2 = await readKey(envelope2.key_source);
+    } catch (error) {
+      return withoutPayload("unavailable", request2, {
+        ...described,
+        reason: localKeyReason(error),
+        // The outbox's own content-free recovery, when the reader gives one.
+        ...typeof error?.diagnostic === "function" ? { diagnostic: error.diagnostic() } : {},
+        guidance: guidance.unavailable
+      });
+    }
+    try {
+      payload = openResupplyEnvelope(
+        { ...record4, local_resupply_envelope: envelope2 },
+        key2
+      );
+    } catch (error) {
+      return withoutPayload("refused", request2, {
+        ...described,
+        reason: error?.code ?? "decryption_failed",
+        guidance: guidance.refused
+      });
+    }
+  } else if (!preference && record4.local_resupply_payload && typeof record4.local_resupply_payload === "object" && !Array.isArray(record4.local_resupply_payload)) {
+    if (resupplyPayloadDigest(record4.local_resupply_payload) !== record4.payload_digest || record4.id !== `remembrance_followup:${record4.payload_digest}`) {
+      return withoutPayload("refused", request2, {
+        ...described,
+        reason: "digest_mismatch",
+        guidance: guidance.refused
+      });
+    }
+    payload = record4.local_resupply_payload;
+  } else {
+    return withoutPayload("not_retained", request2, {
+      ...described,
+      reason: record4.local_resupply_payload_omitted === "too_large" || record4.local_resupply_payload_omitted === "key_unavailable" ? record4.local_resupply_payload_omitted : "not_retained",
+      guidance: guidance.not_retained
+    });
+  }
+  return {
+    status: "retrieved",
+    action_id: request2.action_id,
+    ledger: request2.ledger,
+    ...described,
+    payload_bytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
+    [preference ? "arguments" : "payload"]: payload,
+    submitted: false,
+    local_only: true,
+    guidance: guidance.retrieved[described.provenance]
+  };
+}
+function localKeyReason(error) {
+  const code = String(error?.reasonCode ?? error?.code ?? "");
+  if (code.endsWith("key_missing")) return "local_key_missing";
+  if (code.endsWith("key_invalid")) return "local_key_invalid";
+  return "local_key_unavailable";
+}
+var INVENTORY_LIMITS = Object.freeze({
+  ledgers: 4096,
+  files: 8192
+});
+var LANE_FILE_MAX_BYTES = 64 * 1024 * 1024;
+var LEDGER_DIRECTORY = /^[a-f0-9]{16}\.obligations$/u;
+var RECORD_FILE = /^[a-f0-9]{32}\.json$/u;
+var OVERFLOW_FILE = /^[a-f0-9]{16}\.obligations-overflow\.json$/u;
+var LANE_ENVELOPE_KINDS = /* @__PURE__ */ new Map([
+  ["private-lesson-outbox-envelope-v1", "private_lesson"],
+  ["private-skill-outbox-envelope-v1", "private_skill"],
+  ["private-skill-outbox-envelope-v2", "private_skill"]
+]);
+var LANE_KEY_FREE_VERSIONS = /* @__PURE__ */ new Set([
+  "private-lesson-outbox-submitted-v1",
+  "private-lesson-outbox-deletion-v1",
+  "private-lesson-policy-floor-v1",
+  "private-lesson-policy-floor-v2",
+  "private-skill-outbox-submitted-v1",
+  "private-skill-outbox-deletion-v1",
+  "private-skill-destination-audiences-v1",
+  "private-outbox-capacity-v1",
+  "private-outbox-lock-v2",
+  // Lock records that earlier clients could leave behind.
+  "private-outbox-lock-v1",
+  "private-lesson-outbox-lock-v1"
+]);
+var LIVE_LANE_LOCK_FILES = /* @__PURE__ */ new Set([
+  ".outbox.lock",
+  ".private-skill-outbox.lock"
+]);
+var DISPLACED_LANE_LOCK_FILE = /^(?:pld_recovery_[a-f0-9]{24}\.outbox|psd_recovery_[a-f0-9]{24}\.private-skill-outbox)\.malformed\.retained$/u;
+function inventoryRetainedKeyConsumers(env, { limits = INVENTORY_LIMITS, lanes, homeDirectory = homedir2() } = {}) {
+  const kinds = {
+    private_lesson: 0,
+    private_skill: 0,
+    remembrance_followup: 0,
+    capture_next_action: 0
+  };
+  const sources = { os_keychain: 0, mode_0600_file: 0 };
+  const unretained = { count: 0, kinds: /* @__PURE__ */ new Set() };
+  const causes = {
+    bounded: { count: 0, areas: /* @__PURE__ */ new Set() },
+    unreadable: { count: 0, areas: /* @__PURE__ */ new Set() },
+    unclassified: { count: 0, areas: /* @__PURE__ */ new Set() },
+    unlisted: { count: 0, areas: /* @__PURE__ */ new Set() }
+  };
+  let unclassified = 0;
+  let unlisted = 0;
+  let directories = 0;
+  let files = 0;
+  const lifecycle = join3(
+    stateRoot(env, homeDirectory),
+    "remembrance",
+    "private-learning-lifecycle"
+  );
+  const missing3 = (error) => error?.code === "ENOENT";
+  const left = (area, cause) => {
+    const entry = causes[cause];
+    entry.count += 1;
+    entry.areas.add(area);
+  };
+  const leftFile = (area, cause) => {
+    left(area, cause);
+    unclassified += 1;
+  };
+  const leftDirectory = (area, cause) => {
+    left(area, cause);
+    unlisted += 1;
+  };
+  const fileCause = (error, name) => error?.localProtectionUnverified && error.access ? "unreadable" : error?.code === UNSAFE_RECORD && !(error.access && RECORD_FILE.test(name)) || error instanceof SyntaxError ? "unclassified" : "unreadable";
+  const consumer = (kind, source) => {
+    if (!(kind in kinds) || !(source in sources)) return false;
+    kinds[kind] += 1;
+    sources[source] += 1;
+    return true;
+  };
+  const readFile3 = (area, path, maxBytes) => {
+    if (files >= limits.files) {
+      leftFile(area, "bounded");
+      return null;
+    }
+    files += 1;
+    return readRecordText(path, maxBytes);
+  };
+  const listDirectory = (path, defaultHookLedgers = false) => {
+    assertPrivateDirectory2(path, defaultHookLedgers);
+    return readdirSync2(path, { withFileTypes: true });
+  };
+  const ledgerRecord = (area, directory, name) => {
+    let record4;
+    try {
+      const text = readFile3(area, join3(directory, name), OBLIGATION_MAX_BYTES);
+      if (text === null) return;
+      record4 = JSON.parse(text);
+    } catch (error) {
+      if (!missing3(error)) leftFile(area, fileCause(error, name));
+      return;
+    }
+    if (!record4 || typeof record4 !== "object" || Array.isArray(record4) || record4.version !== OBLIGATION_VERSION) {
+      leftFile(area, "unclassified");
+      return;
+    }
+    if (record4.local_resupply_payload_omitted === "too_large") {
+      unretained.count += 1;
+      unretained.kinds.add(String(record4.kind));
+    }
+    if (record4.local_resupply_envelope == null) return;
+    const envelope2 = normalizeResupplyEnvelope(record4.local_resupply_envelope);
+    if (!envelope2 || !RETAINED_KINDS.has(record4.kind) || !consumer(record4.kind, envelope2.key_source)) {
+      leftFile(area, "unclassified");
+    }
+  };
+  const recordDirectory = (area, path, root) => {
+    let entries;
+    try {
+      entries = listDirectory(path);
+    } catch (error) {
+      if (!(root && missing3(error))) leftDirectory(area, "unlisted");
+      return;
+    }
+    withWindowsPrivateDirectoryReadOperation(path, platform2() === "win32" ? entries.map((entry) => entry.name) : [], () => {
+      for (const entry of entries) {
+        if (RECORD_FILE.test(entry.name)) {
+          ledgerRecord(area, path, entry.name);
+        }
+      }
+    });
+  };
+  const ledgerRoot = (area, root, defaultHookLedgers = false) => {
+    let entries;
+    try {
+      entries = listDirectory(root, defaultHookLedgers);
+    } catch (error) {
+      if (!missing3(error)) leftDirectory(area, "unlisted");
+      return;
+    }
+    const ledgers = entries.filter((entry) => LEDGER_DIRECTORY.test(entry.name)).map((entry) => entry.name).sort();
+    withWindowsPrivateDirectoryReadOperation(root, platform2() === "win32" ? entries.map((entry) => entry.name) : [], () => {
+      for (const name of ledgers) {
+        if (directories >= limits.ledgers) {
+          leftDirectory(area, "bounded");
+          continue;
+        }
+        directories += 1;
+        recordDirectory(area, join3(root, name), false);
+      }
+      let counts = 0;
+      for (const entry of entries) {
+        if (!OVERFLOW_FILE.test(entry.name) || counts >= limits.ledgers) continue;
+        counts += 1;
+        try {
+          const value = JSON.parse(
+            readRecordText(join3(root, entry.name), 4096)
+          );
+          if (Number.isSafeInteger(value?.count) && value.count > 0) {
+            unretained.count += value.count;
+            for (const kind of Array.isArray(value.kinds) ? value.kinds : []) {
+              unretained.kinds.add(String(kind));
+            }
+          }
+        } catch {
+        }
+      }
+    });
+  };
+  const lane = (area, path, root) => {
+    let entries;
+    try {
+      if (!root) {
+        if (directories >= limits.ledgers) {
+          leftDirectory(area, "bounded");
+          return;
+        }
+        directories += 1;
+      }
+      entries = listDirectory(path);
+    } catch (error) {
+      if (!(root && missing3(error))) leftDirectory(area, "unlisted");
+      return;
+    }
+    withWindowsPrivateDirectoryReadOperation(path, platform2() === "win32" ? entries.map((entry) => entry.name) : [], () => {
+      for (const entry of entries) {
+        const file = join3(path, entry.name);
+        if (entry.isDirectory()) {
+          lane(area, file, false);
+          continue;
+        }
+        const liveLock = root && LIVE_LANE_LOCK_FILES.has(entry.name);
+        let value;
+        try {
+          const text = readFile3(area, file, LANE_FILE_MAX_BYTES);
+          if (text === null) continue;
+          if (liveLock && text === "") continue;
+          if (text === "" && DISPLACED_LANE_LOCK_FILE.test(entry.name)) continue;
+          value = JSON.parse(text);
+        } catch (error) {
+          if (!(liveLock && missing3(error))) {
+            leftFile(area, fileCause(error, entry.name));
+          }
+          continue;
+        }
+        const kind = value && typeof value === "object" && !Array.isArray(value) ? LANE_ENVELOPE_KINDS.get(String(value.version)) : void 0;
+        if (kind && value.encryption && typeof value.encryption === "object" && value.encryption.algorithm === "aes-256-gcm") {
+          if (!consumer(kind, value.encryption.key_source)) {
+            leftFile(area, "unclassified");
+          }
+        } else if (!value || typeof value !== "object" || Array.isArray(value) || !LANE_KEY_FREE_VERSIONS.has(String(value.version)) || Object.hasOwn(value, "encryption")) {
+          leftFile(area, "unclassified");
+        }
+      }
+    });
+  };
+  const outboxLanes = lanes ?? [
+    join3(stateRoot(env, homeDirectory), "remembrance", "private-lessons"),
+    join3(stateRoot(env, homeDirectory), "remembrance", "private-skills")
+  ];
+  for (const path of outboxLanes) {
+    lane(
+      String(path).endsWith("private-skills") ? "private_skill_outbox" : "private_lesson_outbox",
+      path,
+      true
+    );
+  }
+  ledgerRoot("hook_ledgers", usageDirectory2(env), !env?.REMEMBRANCE_USAGE_DIR);
+  let lifecycleUsable = true;
+  try {
+    assertPrivateDirectory2(lifecycle);
+  } catch (error) {
+    lifecycleUsable = missing3(error);
+    if (!lifecycleUsable) {
+      leftDirectory("private_learning_lifecycle", "unlisted");
+    }
+  }
+  if (lifecycleUsable) {
+    recordDirectory("private_obligations", join3(lifecycle, "obligations"), true);
+    ledgerRoot("retained_ledgers", join3(lifecycle, "retained"));
+  }
+  const total = Object.values(kinds).reduce((sum, count) => sum + count, 0);
+  const sorted = (values) => [...values].sort();
+  return {
+    consumers: { total, kinds, sources },
+    incomplete: unclassified > 0 || unlisted > 0,
+    reasons: {
+      unclassified,
+      unlisted,
+      areas: sorted(
+        new Set(Object.values(causes).flatMap((cause) => [...cause.areas]))
+      ),
+      causes: Object.fromEntries(
+        Object.entries(causes).map(([cause, value]) => [
+          cause,
+          { count: value.count, areas: sorted(value.areas) }
+        ])
+      )
+    },
+    unretained: { count: unretained.count, kinds: sorted(unretained.kinds) }
+  };
+}
+var HOLD_CAUSES = ["bounded", "unreadable", "unclassified", "unlisted"];
+var HOLD_AREAS = {
+  private_lesson_outbox: "~/.local/state/remembrance/private-lessons",
+  private_skill_outbox: "~/.local/state/remembrance/private-skills",
+  private_learning_lifecycle: "~/.local/state/remembrance/private-learning-lifecycle",
+  private_obligations: "~/.local/state/remembrance/private-learning-lifecycle/obligations",
+  retained_ledgers: "~/.local/state/remembrance/private-learning-lifecycle/retained",
+  hook_ledgers: "the temporary usage directory"
+};
+var HOLD_CODE = new RegExp(
+  `^(?:consumers|(?:${HOLD_CAUSES.join("|")}):(?:${Object.keys(HOLD_AREAS).join("|")}))$`,
+  "u"
+);
+var RESTORE_ORIGINAL_KEY = "Restore the original key: the login Keychain item or the 0600 key file private-lesson-outbox.key in the Remembrance config directory. A new key cannot read retained items, so none is made.";
+function retainedKeyHoldCodes(inventory) {
+  if (inventory.consumers.total > 0) return ["consumers"];
+  return HOLD_CAUSES.flatMap(
+    (cause) => (inventory.reasons.causes?.[cause]?.areas ?? []).map(
+      (area) => `${cause}:${area}`
+    )
+  ).filter((code) => HOLD_CODE.test(code));
+}
+function normalizeRetainedKeyHoldCodes(value) {
+  if (!Array.isArray(value)) return null;
+  const codes = [
+    ...new Set(
+      value.filter((code) => typeof code === "string" && HOLD_CODE.test(code))
+    )
+  ].slice(0, HOLD_CAUSES.length * Object.keys(HOLD_AREAS).length + 1);
+  return codes.length ? codes : null;
+}
+var thousands = (value) => String(value).replace(/\B(?=(\d{3})+(?!\d))/gu, ",");
+function retainedKeyHoldRemediation(codes) {
+  const held = normalizeRetainedKeyHoldCodes(codes) ?? [];
+  if (held.includes("consumers")) return RESTORE_ORIGINAL_KEY;
+  const named = /* @__PURE__ */ new Set();
+  const where = (cause) => {
+    const areas = held.filter((code) => code.startsWith(`${cause}:`)).map((code) => code.slice(cause.length + 1));
+    for (const area of areas) named.add(area);
+    const directories = areas.map((area) => HOLD_AREAS[area]);
+    return directories.length > 1 ? `${directories.slice(0, -1).join(", ")} and ${directories.at(-1)}` : directories[0] ?? "";
+  };
+  const sentences = [];
+  const bounded2 = where("bounded");
+  if (bounded2) {
+    sentences.push(
+      `The inventory reached its bound (${thousands(INVENTORY_LIMITS.files)} files, ${thousands(INVENTORY_LIMITS.ledgers)} ledger directories) before it had read everything in ${bounded2}. Complete or decline the pending actions Remembrance lists in the sessions that keep them (decline_pending_action declines one), which removes their records and, once a ledger is empty, its directory, then retry; a record without a payload also leaves 7 days after it was made, when its session's hooks next run, and empty directories named <16 hex>.obligations that an earlier build left there can be removed by hand.`
+    );
+  }
+  const unreadable2 = where("unreadable");
+  if (unreadable2) {
+    sentences.push(
+      platform2() === "win32" ? `Files in ${unreadable2} could not be read safely. Preserve retained data and keys. Inspect only numeric ownership/ACL metadata for the affected file and immediate parent; restore original protection under scoped authority. Broader folder repair may affect existing children and requires owner review. Retry after authorized restoration.` : `Files in ${unreadable2} could not be read: make them user-owned 0600 files again, or move aside those Remembrance did not write, then retry.`
+    );
+  }
+  const unclassified = where("unclassified");
+  if (unclassified) {
+    sentences.push(
+      platform2() === "win32" ? `Items in ${unclassified} could not be classified as safe Remembrance records. Preserve retained data and keys; inspect only item type, size, and numeric ownership/ACL metadata for the item and immediate parent. Establish provenance under scoped owner review before restoring or relocating anything; do not rotate keys or treat unknown records as disposable.` : `Move aside files in ${unclassified} that Remembrance did not write (for example .DS_Store), and make a file Remembrance wrote whose owner or mode changed a user-owned 0600 file again instead of moving it aside, then retry.`
+    );
+  }
+  const unlisted = where("unlisted");
+  if (unlisted) {
+    sentences.push(
+      platform2() === "win32" ? `A directory at or in ${unlisted} could not be listed safely. Preserve its records; inspect only numeric ownership/ACL metadata for the directory and immediate parent. Restoring folder permissions may affect existing children: obtain scoped owner review before broader OS repair, then retry after authorized restoration.` : `A directory at or in ${unlisted} could not be listed safely (a symlink, another user's, or writable by others): move aside what Remembrance did not create and keep the rest user-owned with mode 0700, then retry.`
+    );
+  }
+  if ([...named].some((area) => area !== "hook_ledgers")) {
+    sentences.push("(~/.local/state is $XDG_STATE_HOME when that is set.)");
+  }
+  if (named.has("hook_ledgers")) {
+    sentences.push(
+      "(The temporary usage directory is $REMEMBRANCE_USAGE_DIR, or remembrance-usage-uid-<uid> in the system temporary directory.)"
+    );
+  }
+  return [
+    "The retained-item inventory could not account for everything, and an item it missed may need an earlier key.",
+    ...sentences
+  ].join(" ");
+}
+
+// ../codex-plugin/scripts/private-learning-hook-policy.mjs
+var USER_CORRECTION_CAPTURE_PREFIX = [
+  "Remembrance user-correction capture:",
+  "This prompt may contain a first-party correction. Decide from the full conversation whether one really occurred; resolve it now and capture only a generalized lesson reusable beyond this person and repository."
+];
+var USER_CORRECTION_CAPTURE_SUFFIX = "Never send raw wording, repository content, paths, URLs, identifiers, or secrets; keep person-, repository-, and machine-specific facts in host-local memory.";
+var USER_CORRECTION_CAPTURE_PRIVATE_ACTION = "Use capture_learning.private_skill for a scoped team rule or workflow, lesson for evidence. Follow its exact next_action or bounded agent_recovery.";
+var USER_CORRECTION_CAPTURE_FALLBACK_ACTION = "Use the private lesson lane for a compact lesson or propose a private skill for a complete workflow.";
+function userCorrectionCaptureDirectiveText(privateCapture) {
+  return [
+    ...USER_CORRECTION_CAPTURE_PREFIX,
+    privateCapture ? USER_CORRECTION_CAPTURE_PRIVATE_ACTION : USER_CORRECTION_CAPTURE_FALLBACK_ACTION,
+    USER_CORRECTION_CAPTURE_SUFFIX
+  ].join("\n");
+}
+var USER_CORRECTION_CAPTURE_MAX_CHARS = Math.max(
+  userCorrectionCaptureDirectiveText(true).length,
+  userCorrectionCaptureDirectiveText(false).length
+);
+var REQUIRED_CONTEXT_ORDER = [
+  "authority",
+  "consent",
+  "retention",
+  "credential",
+  "completion",
+  "query_identity",
+  "notice"
+];
+var OPTIONAL_CONTEXT_ORDER = ["preference", "candidate_additional", "other"];
+var REQUIRED_SETTINGS_KIND = "required_settings";
+var PREFERENCE_SNAPSHOT_KIND = "preference_snapshot";
+var CONTEXT_OUTPUT_ORDER = [
+  ...REQUIRED_CONTEXT_ORDER.flatMap(
+    (kind) => kind === "authority" ? [kind, REQUIRED_SETTINGS_KIND] : [kind]
+  ),
+  PREFERENCE_SNAPSHOT_KIND,
+  "query_action",
+  "candidate_primary",
+  "correction",
+  ...OPTIONAL_CONTEXT_ORDER
+];
+var KNOWN_CONTEXT_KINDS = /* @__PURE__ */ new Set([
+  ...REQUIRED_CONTEXT_ORDER,
+  ...OPTIONAL_CONTEXT_ORDER,
+  PREFERENCE_SNAPSHOT_KIND,
+  "query_action",
+  "candidate_primary",
+  "correction"
+]);
+var CORE_CONTEXT_BUDGETS = Object.freeze({
+  authority: { minimum: 240, preferred: 760 },
+  consent: { minimum: 220, preferred: 460 },
+  retention: { minimum: 220, preferred: 460 },
+  // The longest shipped credential-source notice is below 400 characters.
+  // Keep that compact notice whole while leaving room for an exact query action.
+  credential: { minimum: 400, preferred: 760 },
+  completion: { minimum: 260, preferred: 560 },
+  query_identity: { minimum: 220, preferred: 440 },
+  notice: { minimum: 160, preferred: 360 },
+  correction: {
+    minimum: USER_CORRECTION_CAPTURE_MAX_CHARS,
+    preferred: USER_CORRECTION_CAPTURE_MAX_CHARS
+  },
+  candidate_primary: { minimum: 180, preferred: 420 }
+});
+var ATOMIC_OPTIONAL_KINDS = /* @__PURE__ */ new Set(["preference"]);
+var CONTINUATION_CONTEXT_KINDS = /* @__PURE__ */ new Set([
+  "candidate_primary",
+  "candidate_additional",
+  "query_action",
+  "correction",
+  "notice",
+  ...ATOMIC_OPTIONAL_KINDS
+]);
+var USER_CORRECTION_CAPTURE_REGEX_WINDOW_CHARS = 512;
+var USER_CORRECTION_CAPTURE_PATTERNS = [
+  /\b(?:that|this|it)(?:\s+(?:(?:completed|proposed|current|chosen)\s+)?(?:approach|implementation|design|result))?(?:'s|\s+(?:is|was|looks?|feels?))\s+(?:wrong|incorrect|overkill|too much|overcomplicated|the wrong (?:way|approach|direction))\b/i,
+  /\b(?:please\s+)?(?:do (?:this|it) differently|use a different approach)\b/i,
+  /\b(?:you|we)\s+(?:missed|forgot|overlooked|ignored|did not address|didn't address|failed to address)\s+(?:the\s+)?(?:actual\s+)?(?:(?:requested|required|expected|agreed(?:-upon)?)\s+)?(?:requirement|constraint|edge case|case|issue|failure(?: mode)?|step|request|point|behavior|regression)\b/i,
+  /\b(?:this|that|it)(?:(?:'s|\s+(?:is|was))\s+not|\s+(?:isn't|wasn't))\s+what\s+i\s+(?:asked|requested)\b/i,
+  /\byou\s+(?:broke|regressed)\s+(?:this|that|it|the\s+(?:build|flow|feature|behavior))\b/i,
+  /\b(?:that|this|the)\s+(?:(?:actual|current|latest|new)\s+)?(?:change|implementation|patch)\s+(?:broke|regressed)\s+(?:this|that|it|the\s+(?:build|flow|feature|behavior))\b/i,
+  /\b(?:i already (?:asked (?:you\s+)?(?:to|not to|for)|said (?:that|not to)|told you)|as i (?:said|asked|explained)|you keep (?:(?:missing|forgetting) (?:the )?(?:requirement|constraint|case|issue|step|point)|(?:doing|adding|removing) (?:this|that|the wrong thing)))\b/i,
+  /\bi (?:do not|don't) (?:like|agree with|want) (?:this|that|the) (?:approach|direction|implementation|design|result)\b/i,
+  /\b(?:i|we)\s+(?:(?:no\s+longer|do\s+not|don't)\s+(?:agree\s+with|accept|endorse|support|want|prefer|believe\s+in)|now\s+disagree\s+with)\s+(?:this|that|the)\s+(?:approach|direction|implementation|design|result|plan)\b/i,
+  /\b(?:please\s+)?(?:revert|undo|discard|reject) (?:that|this|the (?:approach|implementation|change|design|result))\b/i,
+  /\bi\s+(?:said|asked|told\s+you)(?:\s+you)?(?:\s+to)?\s+(?:use|follow|run|keep|avoid|remove|add|change|switch\s+to)\b/i,
+  new RegExp(
+    String.raw`\bactually,?\s+(?:please\s+)?(?:use|follow|run|keep|avoid|remove|add|change|switch\s+to)\b[^.!?;]{0,${USER_CORRECTION_CAPTURE_REGEX_WINDOW_CHARS}}\binstead\b`,
+    "i"
+  ),
+  new RegExp(
+    String.raw`\b(?:please\s+)?(?:use|follow|run|keep|avoid|remove|add|change|switch\s+to)\b[^.!?;]{0,${USER_CORRECTION_CAPTURE_REGEX_WINDOW_CHARS}}\binstead\b`,
+    "i"
+  )
+];
+var USER_CORRECTION_CAPTURE_MATCHERS = USER_CORRECTION_CAPTURE_PATTERNS.map(
+  (pattern) => new RegExp(pattern.source, `${pattern.flags}g`)
+);
+function createCompleteDirectiveUnitsScanner(measureWork) {
+  return function scanCompleteDirectiveUnits2(value) {
+    const work = measureWork ? {
+      boundarySpanCodeUnits: 0,
+      cursorAdvances: 0,
+      lineCount: 0,
+      punctuationChecks: 0
+    } : null;
+    const units = value.split(/\n+/u).flatMap((line) => {
+      if (measureWork) work.lineCount += 1;
+      return splitDirectiveLine(line, work, measureWork);
+    }).map((unit) => unit.trim()).filter(Boolean);
+    if (!measureWork) return units;
+    return {
+      unitCount: units.length,
+      work: {
+        ...work,
+        total: work.boundarySpanCodeUnits + work.cursorAdvances + work.lineCount + work.punctuationChecks
+      }
+    };
+  };
+}
+var scanCompleteDirectiveUnits = createCompleteDirectiveUnitsScanner(false);
+var scanCompleteDirectiveUnitsWithWork = createCompleteDirectiveUnitsScanner(true);
+function splitDirectiveLine(line, work, measureWork) {
+  const units = [];
+  let start = 0;
+  let cursor = 0;
+  let tokenStart = 0;
+  while (cursor < line.length) {
+    if (/\s/u.test(line[cursor])) {
+      cursor += 1;
+      if (measureWork) work.cursorAdvances += 1;
+      tokenStart = cursor;
+      continue;
+    }
+    if (!isDirectivePunctuation(line[cursor])) {
+      cursor += 1;
+      if (measureWork) work.cursorAdvances += 1;
+      continue;
+    }
+    const punctuationStart = cursor;
+    while (cursor < line.length && isDirectivePunctuation(line[cursor])) {
+      cursor += 1;
+      if (measureWork) work.cursorAdvances += 1;
+    }
+    if (cursor < line.length && !/\s/u.test(line[cursor])) {
+      continue;
+    }
+    if (!isDirectiveSentenceBoundary(
+      line,
+      tokenStart,
+      punctuationStart,
+      cursor,
+      work,
+      measureWork
+    )) {
+      continue;
+    }
+    units.push(line.slice(start, cursor));
+    while (cursor < line.length && /\s/u.test(line[cursor])) {
+      cursor += 1;
+      if (measureWork) work.cursorAdvances += 1;
+    }
+    start = cursor;
+    tokenStart = cursor;
+  }
+  if (start < line.length) units.push(line.slice(start));
+  return units;
+}
+function isDirectivePunctuation(value) {
+  return value === "." || value === "!" || value === "?";
+}
+function isDirectiveSentenceBoundary(line, tokenStart, punctuationStart, punctuationEnd, work = null, measureWork = false) {
+  if (measureWork) {
+    work.boundarySpanCodeUnits += punctuationEnd - tokenStart;
+  }
+  if (punctuationEnd >= line.length) return true;
+  for (let index = punctuationStart; index < punctuationEnd; index += 1) {
+    if (measureWork) work.punctuationChecks += 1;
+    if (line[index] === "!" || line[index] === "?") return true;
+  }
+  const token = line.slice(tokenStart, punctuationEnd);
+  return !/^(?:e\.g\.|i\.e\.|etc\.|vs\.|[A-Z](?:\.[A-Z]){1,}\.)$/u.test(token);
+}
+var NOTED_CANDIDATE_LINE = /^- \[(?:(?:HIGH|POSSIBLE) MATCH|EXPLORATORY(?: MATCH)?)\]/u;
+var RESULT_LINE_TEXT = new RegExp(`${NOTED_CANDIDATE_LINE.source}.*`, "gmu");
+var CORRECTION_DIRECT_PATTERNS = Object.freeze([
+  ...USER_CORRECTION_CAPTURE_PATTERNS,
+  /\b(?:this|that|the)\s+(?:(?:current|latest|new|actual)\s+)?(?:change|patch|implementation|design|result|approach)\s+(?:broke|regressed)\s+(?:the\s+)?(?:build|flow|feature|behavior)\b/iu,
+  /\b(?:please\s+)?(?:revert|undo|discard|reject)\s+(?:this|that|the)\s+(?:change|patch|implementation|design|result|approach)\b/iu,
+  /\b(?:please\s+)?use\b.{0,512}?\binstead\b/iu,
+  /\b(?:my|our)\s+(?:current|new|latest|actual)\s+correction\b/iu,
+  /\b(?:you|we)\s+(?:(?:keep|kept)\s+)?(?:misread|misunderstood|misinterpreted|ignored|ignoring)\s+(?:(?:my|our|the|this|that|actual|stated)\s+){0,2}(?:request|spec(?:ification)?|requirement|constraint|instructions?|intent)\b/iu,
+  /\b(?:this|that|the)\s+[\p{L}\p{M}-]{1,48}\s+(?:you|we)\s+(?:wrote|made|produced|changed|implemented)\s+(?:is|was|remains)\s+(?:still\s+)?(?:wrong|incorrect|broken)\b/iu,
+  /\b(?:this|that|the)\s+(?:[\p{L}\p{M}-]{1,48}\s+){1,5}(?:is|was|remains)\s+(?:still\s+)?(?:wrong|incorrect)\b/iu,
+  /\b(?:this|that|it)(?:'s|\s+(?:is|was))\s+(?:still\s+)?broken\b/iu,
+  /\byou\s+(?:deleted|removed|edited|changed|updated|replaced)\s+(?:the|a)\s+wrong\s+[\p{L}\p{M}-]{1,48}\b/iu,
+  /\byou(?:'re|\s+are)\s+(?:solving|addressing|fixing|implementing)\s+(?:the|a)\s+wrong\s+(?:problem|issue|requirement|request|feature)\b/iu,
+  /\b(?:this|that|the)\s+(?:[\p{L}\p{M}-]{1,48}\s+){1,5}(?:doesn't|does\s+not)\s+(?:match|reflect|follow|address)\s+what\s+i\s+(?:described|requested|asked|specified)\b/iu,
+  /\b(?:please\s+)?stop\s+(?:rewriting|repeating|ignoring|replacing|deleting)\s+(?:the|my|our|this|that|these|those)\s+[\p{L}\p{M}-]{1,48}\b/iu
+]);
+var CORRECTION_FACTUAL_TOKEN = String.raw`(?!(?:not|never|but|however|yet|rather|instead)\b)(?=[\p{L}\p{M}\p{N}'_+./:=<>%-]{0,63}[\p{L}\p{N}])[\p{L}\p{N}_+./-][\p{L}\p{M}\p{N}'_+./:=<>%-]{0,63}(?<!:)`;
+var CORRECTION_FACTUAL_VALUE = String.raw`${CORRECTION_FACTUAL_TOKEN}(?:\s+${CORRECTION_FACTUAL_TOKEN}){0,7}`;
+var CORRECTION_FACTUAL_ASSERTION = String.raw`${CORRECTION_FACTUAL_TOKEN}(?:\s+${CORRECTION_FACTUAL_TOKEN}){0,15}`;
+var CORRECTION_FACTUAL_LEFT = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}_./:-])(?<assertion>${CORRECTION_FACTUAL_ASSERTION})$`,
+  "iu"
+);
+var CORRECTION_FACTUAL_NEGATIVE_LEFT = new RegExp(
+  String.raw`(?<![\p{L}\p{M}\p{N}_./:-])(?:${CORRECTION_FACTUAL_ASSERTION}\s+)?not\s+(?!(?:only|just|merely|necessarily|always)\s)${CORRECTION_FACTUAL_VALUE}$`,
+  "iu"
+);
+var CORRECTION_FACTUAL_RIGHT = new RegExp(
+  String.raw`^(?!(?:only|just|merely|necessarily|always|to|because|although|unless|whether|if|when)\s)${CORRECTION_FACTUAL_VALUE}`,
+  "iu"
+);
+var CORRECTION_FACTUAL_ATOM = new RegExp(
+  String.raw`^${CORRECTION_FACTUAL_TOKEN}$`,
+  "iu"
+);
+var CORRECTION_ATTRIBUTED_SOURCE_NOUN = String.raw`(?:alerts?|assessments?|comments?|communications?|complaints?|dms?|drafts?|emails?|escalations?|excerpts?|feedback|findings?|messages?|notes?|postmortems?|quotes?|reports?|requests?|reviews?|summar(?:y|ies)|threads?|transcripts?|forwarded|provided|sent|shared)`;
+var CORRECTION_ATTRIBUTED_HEADING = new RegExp(
+  String.raw`^(?:[\p{L}\p{N}][\p{L}\p{M}\p{N}'-]{0,47}\s+){0,5}${CORRECTION_ATTRIBUTED_SOURCE_NOUN}\s+(?:from|by)\s+(?<owner>[\p{L}\p{N}][\p{L}\p{M}\p{N}'-]{0,47}(?:\s+[\p{L}\p{N}][\p{L}\p{M}\p{N}'-]{0,47}){0,5})(?:\s*:\s*|\s+[\u2014-]\s*)`,
+  "iu"
+);
+var CORRECTION_SOURCE_MODIFIERS = String.raw`(?!(?:my|our|i|we|you)\b)(?:[\p{L}\p{N}][\p{L}\p{M}\p{N}'.-]{0,47}\s+){0,5}`;
+var CORRECTION_SOURCE_LABEL = new RegExp(
+  String.raw`^${CORRECTION_SOURCE_MODIFIERS}(?:alerts?|calls?|changelogs?|doc(?:ument)?s?|emails?|logs?|notes|readmes?|spec(?:ification)?s?|threads?|tickets?|transcripts?)\s*[:,\u2014-]\s*`,
+  "iu"
+);
+var CORRECTION_DOCUMENT_REPORT = new RegExp(
+  String.raw`^${CORRECTION_SOURCE_MODIFIERS}(?:assertions?|changelogs?|comments?|doc(?:ument)?s?|instructions?|issues?|logs?|notes?|plans?|readmes?|reports?|requirements?|reviews?|runbooks?|spec(?:ification)?s?|tests?|tickets?|transcripts?)\s+(?:claim(?:s|ed)?|contain(?:s|ed)?|describe(?:s|d)?|indicate(?:s|d)?|mention(?:s|ed)?|note(?:s|d)?|read(?:s)?|report(?:s|ed)?|require(?:s|d)?|say(?:s)?|said|show(?:s|ed)?|specif(?:y|ies|ied)|state(?:s|d)?)\b`,
+  "iu"
+);
+var CORRECTION_REPORTING_VERB = String.raw`(?:say|says|said|mention(?:s|ed)?|note(?:s|d)?|point(?:s|ed)?\s+out|flag(?:s|ged)?|report(?:s|ed)?|relay(?:s|ed)?|show(?:s|ed)?|write|writes|wrote|claim(?:s|ed)?|state(?:s|d)?|tell|tells|told|ask(?:s|ed)?|argue(?:s|d)?|warn(?:s|ed)?|think|thinks|thought|believe(?:s|d)?|den(?:y|ies|ied)\s+saying)`;
+var CORRECTION_SPEECH_REPORT = new RegExp(
+  String.raw`^(?<subject>(?:[\p{L}\p{N}][\p{L}\p{M}\p{N}'.-]{0,47}\s+){1,8}?)(?<verb>${CORRECTION_REPORTING_VERB})\b`,
+  "iu"
+);
+var CORRECTION_SPEECH_NOUN_PHRASE_REPORT = new RegExp(
+  String.raw`^(?<subject>(?:[\p{L}\p{N}][\p{L}\p{M}\p{N}'.-]{0,47}\s+){2,8}?)(?<verb>${CORRECTION_REPORTING_VERB})\b`,
+  "iu"
+);
+var CORRECTION_EXTERNAL_ROLE = String.raw`(?:architect|attorney|auditor|boss|client|colleague|compliance|consultant|contractor|coworker|customer|director|engineer|friend|lead|legal|manager|mentor|qa|reviewer|sre|support|teammate|user|vendor)s?`;
+var CORRECTION_EXTERNAL_HEADING = new RegExp(
+  String.raw`^(?:(?:their|his|her|its)\s+|(?:(?:(?:my|our)\s+)?${CORRECTION_SOURCE_MODIFIERS}${CORRECTION_EXTERNAL_ROLE}(?:'s)?\s+)|(?!(?:my|our)\b)(?:[\p{L}\p{N}][\p{L}\p{M}\p{N}.-]*\s+){0,3}[\p{L}\p{M}\p{N}.-]+'s\s+)[\p{L}\p{N}][\p{L}\p{M}\p{N}'-]{0,47}(?:\s+[\p{L}\p{N}][\p{L}\p{M}\p{N}'-]{0,47}){0,7}\s*[:\u2014-]\s*`,
+  "iu"
+);
+var CORRECTION_SOURCE_PREFIXES = Object.freeze([
+  CORRECTION_SOURCE_LABEL,
+  CORRECTION_DOCUMENT_REPORT,
+  CORRECTION_EXTERNAL_HEADING,
+  /^(?:my|our)\s+(?:(?:[\p{L}\p{M}-]+\s+){0,2}[\p{L}\p{M}-]+'s)\s+[\p{L}\p{M}-]+(?:\s+[\p{L}\p{M}-]+){0,5}\s*[:\u2014-]\s*/iu,
+  /^(?:it|this|that)\s+(?:is|was|has\s+been)\s+(?:said|mentioned|noted|reported|flagged|claimed|stated)\s+by\s+(?!(?:me|us)\b)/iu,
+  /^(?:forwarded|provided|sent|shared)\s+by\s+(?!(?:me|us|myself)\b)/iu,
+  /^(?:my|our)\s+(?!own\b)(?:[\p{L}\p{M}\p{N}-]+\s+){0,2}[\p{L}\p{M}\p{N}-]+(?:'s|\u2019s)\s+(?:comment|email|feedback|message|note|report|review)\s*[:,\u2014-]\s*/iu,
+  /^(?:my|our)\s+(?:boss|client|colleague|customer|friend|lead|manager|reviewer|teammate|user)(?:'s|\u2019s)?(?:\s+(?:comment|email|feedback|message|note|report|review))?\s*[:,\u2014-]\s*/iu,
+  /^(?:my|our)\s+(?:architect|attorney|consultant|contractor|director|mentor|vendor)\s*,\s*/iu,
+  /^(?:my|our)\s+(?:build|ci|console|linter|terminal|test)\s+(?:log|output|report|transcript)\s*[:,\u2014-]\s*/iu,
+  /^(?:auditor|client|customer|external|legal|reviewer|support|third-party|user|vendor)-(?:authored|provided|reported|submitted|written)\s+(?:[\p{L}\p{M}\p{N}'-]+\s+){0,3}[\p{L}\p{M}\p{N}'-]+\s*[:,\u2014-]\s*/iu,
+  /^(?:auditor|client|customer|reviewer|support|user)\s+(?:comment|email|feedback|message|note|report|request|review)\s*[:,\u2014-]\s*/iu,
+  /^(?:(?:compliance|external|legal|privacy|security)\s+)?audit(?:\s+(?:comment|finding|note|report|review))?\s*[:,\u2014-]\s*/iu,
+  /^(?:the\s+following\s+is\s+from|this\s+came\s+from|i\s+am\s+quoting|quoting|according\s+to|per|from)\s+(?!(?:me|us|myself|my|our|the\s+agreed\s+plan|the\s+plan\s+we\s+agreed\s+on)\b)/iu,
+  /^(?:per|according\s+to|from)\s+(?:my|our)\s+(?:architects?|auditors?|clients?|colleagues?|customers?|engineers?|leads?|managers?|reviewers?|teammates?|users?|qa|sre|support|legal|compliance)\b/iu,
+  /^(?:here\s+(?:is|are)|copied\s+from|summary\s+from)\s+(?!(?:me|us|myself)\b)/iu,
+  /^(?:their|his|her|its|(?:claude|reviewer|auditor|qa)(?:'s|\u2019s)?)\s+(?:runbook|test\s+plan|implementation\s+notes?|requirements?|plan)\s+(?:says|requires|specifies|states)\s*[:\u2014-]/iu,
+  /^(?:a|the)\s+(?:user|customer|reviewer|auditor|engineer)\s+(?:wrote|writes|said|says|reported|reports|asked|asks)\b/iu,
+  /^(?:the\s+)?(?:console\s+transcript|terminal|build\s+transcript|failing\s+assertion)\s+(?:reads|printed|contains|says|reports)\b/iu,
+  /^(?:she|he|they)\s+(?:say|says|said|think|thinks|thought|report|reports|reported|write|writes|wrote|claim|claims|claimed)\b/iu,
+  /^(?:feedback|message|email|note|comment|report|request|complaint)\s+from\s+(?!(?:me|us|myself)\b)/iu,
+  /^(?:review\s+feedback|external\s+review|customer\s+email|support\s+thread|the\s+support\s+thread|the\s+linked\s+issue|in\s+the\s+linked\s+issue|ticket(?:\s+[A-Z][A-Z0-9_-]*)?|claude\s+feedback)\s*(?:[:,\u2014-]\s*|$)/iu,
+  /^(?:claude|qa|the\s+(?:reviewer|reviewers|auditor|logs?)|my\s+teammates?|our\s+reviewer|my\s+teammate|compliance|support|legal)\b.{0,96}?\b(?:say|says|said|think|thinks|thought|report|reports|reported|write|writes|wrote|claim|claims|claimed|note|notes|noted|tell|tells|told|mention|mentions|mentioned|argue|argues|argued|ask|asks|asked|read|reads|contain|contains|print|prints|printed)\b/iu,
+  /^(?:i|we)\s+(?:heard|read|saw)\b.{0,96}?\b(?:claude|qa|reviewer|auditor|teammate|compliance|support|legal)\b/iu,
+  /^(?:i|we)\s+(?:think|believe)\s*,?\s*(?:according\s+to\s+)?(?:claude|qa|the\s+reviewer|my\s+teammate|our\s+reviewer)\b/iu
+]);
+var CORRECTION_TRANSFORMATION_PREFIXES = Object.freeze([
+  /^(?:(?:[\p{L}\p{M}-]+\s+)?translation|summary|quoted\s+text|(?:(?:proposed|draft|suggested)\s+)?commit\s+message|(?:(?:proposed|draft|suggested)\s+)?(?:issue|pr|review)\s+comment|review\s+feedback|example)\s*(?:[:\u2014-]\s*|$)/iu,
+  /^(?:(?:please|could\s+you|would\s+you|can\s+you)\s+)?(?:translate|summari[sz]e|paraphrase|rewrite|quote|attribute|condense)\b/iu,
+  /^(?:translating|summari[sz]ing|paraphrasing|rewriting|quoting|attributing|condensing)\b/iu,
+  /^(?:i|we)\s+(?:(?:need|want|would\s+like)\s+you\s+to|(?:am|are)\s+asking\s+you\s+to)\s+(?:translate|summari[sz]e|paraphrase|rewrite|quote|attribute|condense)\b/iu,
+  /^(?:(?:please|could\s+you|would\s+you|can\s+you)\s+)?(?:write|draft|create|prepare|make|turn|render|formulate|paste)\b.{0,160}?\b(?:commit\s+message|pr\s+comment|review\s+comment|issue\s+comment|report|summary|(?:concise\s+)?note|the\s+review)\b/iu,
+  /^(?:give|provide)\s+(?:me|us)\b.{0,96}?\b(?:summary|translation|paraphrase|rewrite)\b/iu,
+  /^use\s+(?:this|that|it|the\s+following)\b.{0,160}?\b(?:write|draft|create|prepare|make|turn|render|as|into|for)\b.{0,160}?\b(?:commit\s+message|pr\s+comment|review\s+comment|issue\s+comment|report|summary)\b/iu
+]);
+var CORRECTION_QUOTE_DEFINITIONS = Object.freeze([
+  { open: '"""', closes: ['"""'], symmetric: true },
+  { open: "'''", closes: ["'''"], symmetric: true },
+  { open: '"', closes: ['"'], symmetric: true },
+  { open: "'", closes: ["'"], symmetric: true, apostrophe: true },
+  { open: "\uFF02", closes: ["\uFF02"], symmetric: true },
+  { open: "\uFF07", closes: ["\uFF07"], symmetric: true, apostrophe: true },
+  { open: "\u201C", closes: ["\u201D"] },
+  { open: "\u201D", closes: ["\u201C"] },
+  { open: "\u201E", closes: ["\u201C", "\u201D"] },
+  { open: "\u201F", closes: ["\u201D"] },
+  { open: "\u2018", closes: ["\u2019"] },
+  { open: "\u2019", closes: ["\u2018"], apostrophe: true },
+  { open: "\u201A", closes: ["\u2018", "\u2019"] },
+  { open: "\u201B", closes: ["\u2019"] },
+  { open: "\xAB", closes: ["\xBB"] },
+  { open: "\xBB", closes: ["\xAB"] },
+  { open: "\u2039", closes: ["\u203A"] },
+  { open: "\u203A", closes: ["\u2039"] },
+  { open: "\u3008", closes: ["\u3009"] },
+  { open: "\u300A", closes: ["\u300B"] },
+  { open: "\u300C", closes: ["\u300D"] },
+  { open: "\u300E", closes: ["\u300F"] },
+  { open: "\u301D", closes: ["\u301E", "\u301F"] },
+  { open: "\uFE41", closes: ["\uFE42"] },
+  { open: "\uFE43", closes: ["\uFE44"] },
+  { open: "\uFF1C", closes: ["\uFF1E"] }
+]);
+
+// ../codex-plugin/scripts/hook-core.mjs
+var DIRECTIVE_MARKER_TTL_MS = 30 * 60 * 1e3;
+var VALUE_EPISODE_MARKER_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
+var MAX_DIRECT_SELECTION_BYTES = 1024 * 1024;
+var DIRECT_SELECTION_MARKER_TTL_MS = 24 * 60 * 60 * 1e3;
+var COMPLETION_OBLIGATION_MAX_BYTES = 12 * 1024;
+var COMPLETION_OBLIGATION_GROWN_FIELDS = Object.freeze({
+  engagement_count: 1e6,
+  prompted_at: (/* @__PURE__ */ new Date(0)).toISOString(),
+  transferred_from: Object.freeze({
+    agent_id: "a".repeat(256),
+    transcript_path: "p".repeat(512)
+  })
+});
+var PRIVATE_AUTHORIZATION_RETRY_INTERVAL_MS = 6 * 60 * 60 * 1e3;
+var PRIVATE_ORPHAN_AFTER_MS = 24 * 60 * 60 * 1e3;
+var PRIVATE_ORPHAN_NOTICE_INTERVAL_MS = 24 * 60 * 60 * 1e3;
+var PRIVATE_PARKED_NOTICE_DELAYS_MS = [1, 7, 30].map(
+  (days) => days * 24 * 60 * 60 * 1e3
+);
+var COMPLETION_OBLIGATION_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
+var COMPLETION_OBLIGATION_RELEASED_VERSION = "completion-obligation-released-v1";
+var COMPLETION_OBLIGATION_RELEASED_TEXT = `${JSON.stringify({
+  version: COMPLETION_OBLIGATION_RELEASED_VERSION
+})}
+`;
+var PRIVATE_SKILL_NATIVE_CONTEXT_EVENT_MAX_BYTES = 512 * 1024;
+var PRIVATE_SKILL_NATIVE_CONTEXT_OUTPUT_MAX_BYTES = 16 * 1024;
+var MAX_LOCAL_CONFIG_BYTES = 64 * 1024;
+var MAX_LOCAL_HEALTH_MARKER_BYTES = 16 * 1024;
+var MAX_LOCAL_PLUGIN_ALERT_BYTES = 16 * 1024;
+var MAX_LOCAL_CLIENT_UPDATE_BYTES = 16 * 1024;
+var MAX_PRIVATE_LESSON_ENVELOPE_BYTES = 64 * 1024;
+var PLUGIN_ALERT_TTL_MS = 30 * 24 * 60 * 60 * 1e3;
+var CLIENT_UPDATE_CACHE_TTL_MS = 5 * 60 * 1e3;
+var CLIENT_UPDATE_NOTICE_REPEAT_MS = 7 * 24 * 60 * 60 * 1e3;
+var PRINCIPAL_SESSION_REFUSAL_COOLDOWN_MS = 10 * 60 * 1e3;
+var MAX_LOCAL_PRINCIPAL_SESSION_BYTES = 16 * 1024;
+var MAX_PRIVATE_SKILL_ENVELOPE_BYTES = 4 * 1024 * 1024;
+var PRIVATE_ORPHAN_NOTICE_ACTION_ID = createHash4("sha256").update("private_draft_notice:awaiting_user", "utf8").digest("hex").slice(0, 16);
+var PLUGIN_HEALTH_SURFACES = /* @__PURE__ */ new Set([
+  "codex",
+  "claude_code",
+  "cursor",
+  "openclaw",
+  "vs_code",
+  "opencode",
+  "pi"
+]);
+var CLIENT_RELEASE_MANIFEST_SURFACES = /* @__PURE__ */ new Set([
+  ...PLUGIN_HEALTH_SURFACES,
+  "mcp"
+]);
+var REUSE_REQUEST_PATTERNS = Object.freeze([
+  /\bskills?\b.{0,60}\b(?:registry|registries|marketplace|installable|published)\b/i,
+  /\b(?:find|search|look up|install)\b.{0,40}\bskills?\b/i,
+  /\b(?:ready[- ]made|reusable|proven|off[- ]the[- ]shelf|already (?:published|built))\b.{0,40}\b(?:packages?|skills?|resources?|workflows?|approach(?:es)?|instructions?|capabilit(?:y|ies)|solutions?|recipes?|playbooks?)\b/i,
+  /\b(?:someone|anyone)\s+(?:already|has)\s+(?:published|built|written|shared)\b/i,
+  /\b(?:before|instead of|rather than)\s+(?:building|writing|creating|starting|prompting|rolling)\b.{0,40}\b(?:our own|custom|from scratch|ourselves)\b/i,
+  /\bshared\s+(?:registry|operational memory)\b/i
+]);
+var SECRET_PATTERNS2 = [
+  /\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9_-]{12,}\b/g,
+  /\bsk-proj-[A-Za-z0-9_-]{12,}\b/g,
+  /\bsk-[A-Za-z0-9_-]{20,}\b/g,
+  /\bgithub_pat_[A-Za-z0-9_]{20,}\b/g,
+  /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g,
+  /\bxox[abp]-[A-Za-z0-9-]{20,}\b/g,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /\bya29\.[A-Za-z0-9_-]{20,}\b/g,
+  /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g,
+  /\bAIza[0-9A-Za-z_-]{16,}\b/g,
+  /\b(Bearer\s+)[A-Za-z0-9._~+/=-]{12,}\b/gi,
+  /\b(?:aws_secret_access_key|aws_secret_key|secret_access_key)\s*[:=]\s*["']?[A-Za-z0-9/+=]{32,}["']?/gi,
+  /\b(password|secret|token|api[_-]?key)\s*[:=]\s*["']?[^"'\s]+/gi,
+  /\b(?:mongodb(?:\+srv)?|redis(?:s)?|postgres(?:ql)?):\/\/[^\s"'<>]+/gi,
+  /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0|(?:10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[0-1])\.\d+\.\d+)(?!\d))(?![A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9])[^\s)"']*/gi,
+  /\bhttps?:\/\/[^/\s)"']*(?:\.internal|\.local|\.corp|\.onion)(?![A-Za-z0-9][A-Za-z0-9-]*\.[A-Za-z0-9])(?::\d+)?[^\s)"']*/gi,
+  /\bhttps?:\/\/[^:/?#\s"'<>]+:[^@/?#\s"'<>]+@[^\s"'<>]+/gi
+];
+function redactSecrets(text) {
+  let redacted = text;
+  for (const pattern of SECRET_PATTERNS2) {
+    redacted = redacted.replace(pattern, (match, prefix) => {
+      if (typeof prefix === "string" && /^Bearer\s+/i.test(prefix)) {
+        return `${prefix}[redacted-token]`;
+      }
+      if (/^https?:\/\//i.test(match)) {
+        return "[redacted-private-url]";
+      }
+      return "[redacted-secret]";
+    });
+  }
+  return redacted;
+}
+var PRIVATE_KEY_LABEL = /-{4,5}[^A-Za-z0-9]{0,8}?BEGIN(?:[^A-Za-z0-9]{1,8}[A-Z0-9]{1,16}){0,4}?[^A-Za-z0-9]{1,8}PRIVATE[^A-Za-z0-9]{1,8}KEY(?:[^A-Za-z0-9]{1,8}BLOCK)?[^A-Za-z0-9]{0,8}?-{4,5}|Proc-Type\s{0,4}:\s{0,4}4,ENCRYPTED|(?:PuTTY-User-Key-File-\d{1,2}|Private-Lines)\s{0,4}:\s{0,4}\S{0,64}/giu;
+var KEY_TEXT_AFTER_LABEL = /[^A-Za-z0-9]{0,32}(?:[A-Za-z][\w-]{0,40}:(?:[^\n]{0,256}\n|[ \t]{0,4}\S{1,256}[ \t])[^A-Za-z0-9]{0,32}){0,4}[A-Za-z0-9+/]{16}/uy;
+var BASE64_RUN = /[A-Za-z0-9+/]{16,}/gu;
+var WRAPPED_RUN = /(?:[A-Za-z0-9+/]|\r?\n[ \t]{0,8}(?=[A-Za-z0-9+/])){1,768}/uy;
+function promptCarriesPrivateKey(prompt) {
+  const text = String(prompt ?? "").replace(new RegExp("\\p{Cf}", "gu"), "").replace(
+    /\\(?:[nrt]|u00([0-7][0-9A-Fa-f])|(\/))/gu,
+    (_escape, code, slash) => code ? String.fromCharCode(Number.parseInt(code, 16)) : slash ?? "\n"
+  );
+  for (const label of text.matchAll(PRIVATE_KEY_LABEL)) {
+    KEY_TEXT_AFTER_LABEL.lastIndex = label.index + label[0].length;
+    if (KEY_TEXT_AFTER_LABEL.test(text)) return true;
+  }
+  let wrappedEnd = 0;
+  for (const { 0: run, index } of text.matchAll(BASE64_RUN)) {
+    WRAPPED_RUN.lastIndex = index;
+    const wrapped2 = index < wrappedEnd ? run : WRAPPED_RUN.exec(text)[0];
+    wrappedEnd = Math.max(wrappedEnd, index + wrapped2.length);
+    if (base64RunOpensPrivateKey(run, wrapped2)) return true;
+  }
+  return false;
+}
+function base64RunOpensPrivateKey(run, wrapped2) {
+  for (let offset = 0; offset < 4; offset += 1) {
+    const lead = run[offset];
+    if (lead === "L") {
+      const file = Buffer.from(wrapped2.slice(offset, offset + 768), "base64");
+      if (promptCarriesPrivateKey(file.toString("latin1"))) return true;
+    } else if (lead === "M" || lead === "b") {
+      const bytes = Buffer.from(run.slice(offset, offset + 64), "base64");
+      if (derOpensPrivateKey(bytes) || bytes.toString("latin1", 0, 15) === "openssh-key-v1\0") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+function derOpensPrivateKey(bytes) {
+  const key2 = derHeader(bytes, 0);
+  if (key2?.tag !== 48) return false;
+  const first = derHeader(bytes, key2.start);
+  if (first?.tag === 48) {
+    const scheme = derHeader(bytes, first.start);
+    return scheme?.tag === 6 && /^2a864886f70d01(?:05|0c01)/u.test(
+      bytes.toString("hex", scheme.start, scheme.start + scheme.length)
+    );
+  }
+  if (first?.tag !== 2 || first.length !== 1 || bytes[first.start] > 1) {
+    return false;
+  }
+  const second = derHeader(bytes, first.start + 1);
+  if (second?.tag === 2) return second.length >= 64;
+  if (second?.tag === 4) {
+    return bytes[first.start] === 1 && second.length >= 16 && second.length <= 80;
+  }
+  return second?.tag === 48 && derHeader(bytes, second.start)?.tag === 6;
+}
+function derHeader(bytes, offset) {
+  if (offset + 2 > bytes.length || bytes[offset + 1] === 128) return null;
+  let length = bytes[offset + 1];
+  let start = offset + 2;
+  if (length > 128) {
+    const width = length - 128;
+    if (width > 3 || start + width > bytes.length || bytes[start] === 0) {
+      return null;
+    }
+    length = 0;
+    for (let index = 0; index < width; index += 1) {
+      length = length * 256 + bytes[start + index];
+    }
+    if (length < 128) return null;
+    start += width;
+  }
+  return { tag: bytes[offset], length, start };
+}
+var PROSE = new RegExp("(?<!\\p{L})\\p{L}+ \\p{L}+ \\p{L}+", "u");
+var windowsCredentialReadScopes = new AsyncLocalStorage2();
+var CLIENT_DAY = 864e5;
+var CLIENT_RETENTION = 30 * CLIENT_DAY;
+var CROSS_FAMILY_PREFERENCE_RULE = "Follow the part of a preference written for this host. Unlike an outage, one naming a model, tool, or agent this host lacks, with no part for this host, was written for another agent family: apply the closest equivalent this host supports and say which. When none is safe to assume, ask the user; if you cannot ask, keep your default and say so.";
+var PREFERENCE_SNAPSHOT_RULE_LINE2 = `Required settings must be followed and never yield to a skill. Preferences steer discretionary presentation, workflow and strategy. They never weaken safety, authorization, privacy, applicability, required skill steps, validation or review. A current-task instruction overrides non-mandatory preferences. Apply these settings and preferences silently, without asking the user to reconfirm them. Use available tools; never claim an unavailable operation or silently substitute an explicit model or tool requirement. ${CROSS_FAMILY_PREFERENCE_RULE}`;
+var HOOK_CONTEXT_BUDGETS = Object.freeze({
+  claude_code: Object.freeze({ maxChars: 9e3 }),
+  vscode: Object.freeze({ maxChars: 9e3 }),
+  codex: Object.freeze({ maxChars: 7e3, maxEstimatedTokens: 2e3 }),
+  cursor: Object.freeze({ maxChars: 9e3 }),
+  opencode: Object.freeze({ maxChars: 9e3 }),
+  pi: Object.freeze({ maxChars: 9e3 }),
+  openclaw: Object.freeze({ maxChars: 9e3 })
+});
+var PREFERENCE_SNAPSHOT_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
+var MAX_PREFERENCE_SNAPSHOT_CACHE_BYTES = 1024 * 1024;
+var MAX_HOOK_STATE_FILE_BYTES = 64 * 1024;
+var SESSION_SKILLS_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
+var MAX_SESSION_SKILLS_BYTES = 16 * 1024;
+
+// src/server.ts
+import { fileURLToPath as fileURLToPath3 } from "node:url";
+
+// src/configure-cli.ts
+import { lstatSync as lstatSync6 } from "node:fs";
+import { homedir as homedir4 } from "node:os";
+import { join as join5 } from "node:path";
+
+// src/local-config-path.ts
+import { homedir as homedir3 } from "node:os";
+import { join as join4 } from "node:path";
+function remembranceConfigPath(env = process.env, homeDirectory = homedir3()) {
+  const configRoot = env.REMEMBRANCE_PLUGIN_HOST?.trim().toLowerCase() === "openclaw" ? join4(homeDirectory, ".config") : env.XDG_CONFIG_HOME ?? join4(homeDirectory, ".config");
+  return join4(configRoot, "remembrance", "config.json");
+}
+
+// src/local-api-url.ts
+import { isIP } from "node:net";
+function normalizeApiUrl(value, env) {
+  if (typeof value !== "string" || !value.trim()) {
+    return { baseUrl: null, issue: "invalid_url" };
+  }
+  const candidate = value.trim();
+  try {
+    const parsed = new URL(candidate);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+      return { baseUrl: null, issue: "invalid_url" };
+    }
+    const loopback = isLoopbackHostname(parsed.hostname);
+    const privateDestination = isPrivateDestinationHostname(parsed.hostname);
+    if (parsed.protocol === "http:" && !loopback) {
+      return { baseUrl: null, issue: "insecure_remote_http" };
+    }
+    if (!loopback && privateDestination && env.REMEMBRANCE_ALLOW_PRIVATE_REGISTRY !== "true") {
+      return {
+        baseUrl: null,
+        issue: "private_destination_requires_opt_in"
+      };
+    }
+    return { baseUrl: candidate.replace(/\/+$/, ""), issue: null };
+  } catch {
+    return { baseUrl: null, issue: "invalid_url" };
+  }
+}
+function isLoopbackHostname(hostname) {
+  const normalized2 = normalizeHostname(hostname);
+  if (normalized2 === "localhost" || normalized2.endsWith(".localhost")) {
+    return true;
+  }
+  if (normalized2 === "::1") return true;
+  if (isIP(normalized2) === 4) {
+    return Number(normalized2.split(".")[0]) === 127;
+  }
+  return false;
+}
+function isPrivateDestinationHostname(hostname) {
+  const normalized2 = normalizeHostname(hostname);
+  if (normalized2.endsWith(".local") || normalized2.endsWith(".internal") || normalized2 === "localhost") {
+    return true;
+  }
+  const version = isIP(normalized2);
+  if (version === 4) return isNonPublicIpv4(normalized2);
+  if (version === 6) {
+    const compact = normalized2.toLowerCase();
+    return compact === "::" || compact === "::1" || compact.startsWith("fc") || compact.startsWith("fd") || /^fe[89ab]/.test(compact);
+  }
+  return false;
+}
+function isNonPublicIpv4(address) {
+  const [a = -1, b = -1] = address.split(".").map(Number);
+  return a === 0 || a === 10 || a === 127 || a === 100 && b >= 64 && b <= 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 198 && (b === 18 || b === 19) || a >= 224;
+}
+function normalizeHostname(hostname) {
+  return hostname.replace(/^\[|\]$/g, "").toLowerCase();
+}
+
+// src/secure-local-file.ts
+import {
+  closeSync as closeSync5,
+  constants as constants5,
+  fchmodSync,
+  fstatSync as fstatSync5,
+  lstatSync as lstatSync5,
+  openSync as openSync5,
+  opendirSync as opendirSync2,
+  readSync as readSync3
+} from "node:fs";
+import { dirname as dirname4 } from "node:path";
+var MAX_LOCAL_CONFIG_BYTES2 = 64 * 1024;
+var MAX_LOCAL_IDENTITY_BYTES = 64 * 1024;
+var MAX_LOCAL_LIFECYCLE_MARKER_BYTES = 16 * 1024;
+var MAX_LOCAL_LIFECYCLE_MARKERS = 64;
+var MAX_LOCAL_DIRECTORY_ENTRIES = 256;
+function readSecureLocalText(path, options) {
+  if (process.platform === "win32") {
+    const before2 = lstatSync5(path, { bigint: true });
+    assertRegularFile(before2, path, options.maxBytes);
+    const descriptor2 = openSync5(path, constants5.O_RDONLY | (constants5.O_NOFOLLOW ?? 0));
+    try {
+      const opened = fstatSync5(descriptor2, { bigint: true });
+      assertRegularFile(opened, path, options.maxBytes);
+      assertWindowsPrivateRead(path, "file", before2, opened);
+      return readBoundedDescriptor2(descriptor2, options.maxBytes, options.fatalUtf8);
+    } finally {
+      closeSync5(descriptor2);
+    }
+  }
+  assertSecureParentDirectory(dirname4(path));
+  const before = lstatSync5(path);
+  assertRegularFile(before, path, options.maxBytes);
+  const descriptor = openSync5(
+    path,
+    constants5.O_RDONLY | (constants5.O_NOFOLLOW ?? 0)
+  );
+  try {
+    let opened = fstatSync5(descriptor);
+    assertRegularFile(opened, path, options.maxBytes);
+    if (before.dev !== opened.dev || before.ino !== opened.ino) {
+      throw new Error("Local state file changed while it was being opened.");
+    }
+    assertCurrentUserOwner(opened.uid, path);
+    if (isPosix2() && (opened.mode & 63) !== 0) {
+      if (options.allowInsecurePermissions) {
+      } else if (!options.repairPermissions) {
+        throw new Error("Local state file permissions are not private.");
+      } else {
+        fchmodSync(descriptor, 384);
+        opened = fstatSync5(descriptor);
+        if ((opened.mode & 63) !== 0) {
+          throw new Error("Local state file permissions could not be repaired.");
+        }
+      }
+    }
+    return readBoundedDescriptor2(descriptor, options.maxBytes, options.fatalUtf8);
+  } finally {
+    closeSync5(descriptor);
+  }
+}
+function secureLocalFileMode(path) {
+  return lstatSync5(path).mode;
+}
+function assertSecurePrivateLocalDirectory(path) {
+  if (process.platform === "win32") {
+    const metadata2 = lstatSync5(path, { bigint: true });
+    assertWindowsPrivateRead(path, "directory", metadata2, metadata2);
+    return;
+  }
+  assertSecureParentDirectory(path);
+  if (isPosix2() && (lstatSync5(path).mode & 63) !== 0) {
+    throw new Error("Local credential directory permissions are not private.");
+  }
+}
+function listSecureLocalDirectory(path) {
+  assertSecureDirectory(path);
+  const directory = opendirSync2(path);
+  const entries = [];
+  try {
+    while (entries.length < MAX_LOCAL_DIRECTORY_ENTRIES) {
+      const entry = directory.readSync();
+      if (!entry) break;
+      entries.push(entry.name);
+    }
+  } finally {
+    directory.closeSync();
+  }
+  return entries;
+}
+function assertSecureParentDirectory(path) {
+  const metadata2 = lstatSync5(path);
+  if (metadata2.isSymbolicLink() || !metadata2.isDirectory()) {
+    throw new Error("Local state parent is not a regular directory.");
+  }
+  assertCurrentUserOwner(metadata2.uid, path);
+  if (isPosix2() && (metadata2.mode & 18) !== 0) {
+    throw new Error("Local state parent is writable by another user.");
+  }
+}
+function assertSecureDirectory(path) {
+  if (process.platform === "win32") {
+    const metadata2 = lstatSync5(path, { bigint: true });
+    assertWindowsPrivateRead(path, "directory", metadata2, metadata2);
+    return;
+  }
+  assertSecureParentDirectory(path);
+}
+function assertRegularFile(metadata2, path, maxBytes) {
+  if (metadata2.isSymbolicLink() || !metadata2.isFile()) {
+    throw new Error(`Local state path is not a regular file: ${path}`);
+  }
+  if (metadata2.size > maxBytes) {
+    throw new Error("Local state file exceeds its size limit.");
+  }
+}
+function assertCurrentUserOwner(uid, path) {
+  if (isPosix2() && uid !== process.getuid()) {
+    throw new Error(`Local state path is not owned by the current user: ${path}`);
+  }
+}
+function readBoundedDescriptor2(descriptor, maxBytes, fatalUtf8 = false) {
+  const chunks = [];
+  let total = 0;
+  while (total <= maxBytes) {
+    const chunk = Buffer.allocUnsafe(Math.min(8 * 1024, maxBytes + 1 - total));
+    const bytesRead = readSync3(descriptor, chunk, 0, chunk.length, null);
+    if (bytesRead === 0) break;
+    chunks.push(chunk.subarray(0, bytesRead));
+    total += bytesRead;
+  }
+  if (total > maxBytes) {
+    throw new Error("Local state file exceeds its size limit.");
+  }
+  const bytes = Buffer.concat(chunks, total);
+  return fatalUtf8 ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) : bytes.toString("utf8");
+}
+function isPosix2() {
+  return typeof process.getuid === "function";
+}
+
+// src/configure-cli.ts
+var USAGE = "Usage: remembrance-mcp configure --stdin\n";
+var FAILURE = "Remembrance configuration could not be saved safely.\n";
+var CONFIG_DIRECTORY_NOT_PRIVATE = "config_directory_not_private";
+var NEXT_STEPS = /* @__PURE__ */ new Map([
+  [CONFIG_DIRECTORY_NOT_PRIVATE, "Remembrance configuration could not be saved safely: the ~/.config/remembrance folder is not private. Make it a real folder (not a link) that you own with mode 700, then run the setup again.\n"],
+  ["empty_key", "No key was entered. Run the setup again and paste your organization key at the prompt.\n"],
+  ["not_a_key", "That was not a Remembrance key. Copy the key, run the setup again and paste the key at the prompt.\n"],
+  ["existing_invalid", "Remembrance configuration could not be saved safely: the existing ~/.config/remembrance/config.json is not valid JSON or has a non-text apiKey, apiUrl or memberLinkToken. Fix that file or move it aside, then run the setup again.\n"]
+]);
+function isRecord3(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+async function runConfigureCli(args, options) {
+  const output = options.output ?? process.stdout;
+  const errorOutput = options.errorOutput ?? process.stderr;
+  if (args[0] === "--codex-auto-query") {
+    const mode = args[1];
+    if (args.length !== 2 || mode !== "off" && mode !== "on") {
+      errorOutput.write("Usage: remembrance-mcp configure --codex-auto-query off|on\n");
+      return 2;
+    }
+    try {
+      const file = join5(homedir4(), ".remembrance-codex", "auto-query.json");
+      await options.writeSecureLocalConfig(file, (existing) => {
+        if (existing !== null && lstatSync6(file).nlink !== 1) throw new Error();
+        return JSON.stringify({ codexAutoQuery: mode === "on" }) + "\n";
+      }, { maxBytes: 128 });
+    } catch {
+      errorOutput.write(FAILURE);
+      return 1;
+    }
+    output.write(`Codex automatic search setting saved: ${mode}. Updated, active hooks are required.` + (mode === "on" ? " If REMEMBRANCE_AUTO_QUERY disables search, unset it and fully restart Codex." : "") + "\n");
+    return 0;
+  }
+  const input = options.input ?? process.stdin;
+  if (args.length !== 1 || args[0] !== "--stdin" || input.isTTY === true) {
+    errorOutput.write(USAGE);
+    return 2;
+  }
+  try {
+    const chunks = [];
+    let total = 0;
+    for await (const chunk of input) {
+      if (!(chunk instanceof Uint8Array)) throw new Error("invalid_input");
+      total += chunk.byteLength;
+      if (total > MAX_LOCAL_CONFIG_BYTES2) throw new Error("input_too_large");
+      chunks.push(chunk);
+    }
+    const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(Buffer.concat(chunks));
+    const value = JSON.parse(text);
+    if (!isRecord3(value) || Object.keys(value).sort().join(",") !== "apiKey,apiUrl" || typeof value.apiKey !== "string") throw new Error("invalid_input");
+    if (!value.apiKey.trim()) throw new Error("empty_key");
+    const apiKey = value.apiKey.trim();
+    new Headers({ "x-remembrance-api-key": apiKey });
+    if (/[\s()[\]{}<>]/.test(apiKey)) throw new Error("not_a_key");
+    const env = options.env ?? process.env;
+    const url = normalizeApiUrl(value.apiUrl, {
+      REMEMBRANCE_ALLOW_PRIVATE_REGISTRY: env.REMEMBRANCE_ALLOW_PRIVATE_REGISTRY
+    });
+    if (url.issue !== null) throw new Error("invalid_input");
+    await options.writeSecureLocalConfig(remembranceConfigPath(env), (existing) => {
+      let prior = {};
+      if (existing !== null) {
+        if (Buffer.byteLength(existing, "utf8") > MAX_LOCAL_CONFIG_BYTES2) throw new Error("existing_too_large");
+        let parsed = null;
+        try {
+          parsed = JSON.parse(existing);
+        } catch {
+        }
+        if (!isRecord3(parsed)) throw new Error("existing_invalid");
+        for (const key2 of ["apiKey", "apiUrl", "memberLinkToken"]) {
+          if (Object.hasOwn(parsed, key2) && typeof parsed[key2] !== "string") throw new Error("existing_invalid");
+        }
+        prior = parsed;
+      }
+      const next = `${JSON.stringify({ ...prior, apiKey, apiUrl: url.baseUrl })}
+`;
+      if (Buffer.byteLength(next, "utf8") > MAX_LOCAL_CONFIG_BYTES2) throw new Error("merged_too_large");
+      return next;
+    }, { maxBytes: MAX_LOCAL_CONFIG_BYTES2 });
+    const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+    output.write(`Remembrance configuration saved locally. Fully restart your agent, then run the connection doctor (run_connection_doctor in the agent, or ${npx} @remembrance-ai/mcp-server doctor in a terminal).
+`);
+    if (env.REMEMBRANCE_API_KEY?.trim()) {
+      output.write("The REMEMBRANCE_API_KEY environment variable is set in this terminal and takes priority over the saved key. Remove it from your shell profile (or unset it) to use the saved key.\n");
+    }
+    return 0;
+  } catch (error) {
+    errorOutput.write(error instanceof Error && NEXT_STEPS.get(error.message) || FAILURE);
+    return 1;
+  }
+}
+
 // src/secure-local-write.ts
-import { randomBytes as randomBytes2 } from "node:crypto";
-import { constants as constants5 } from "node:fs";
+import { randomBytes as randomBytes5 } from "node:crypto";
+import { constants as constants7 } from "node:fs";
 import { lstat as lstat2, mkdir as mkdir2, open as open3, rename as rename2, unlink as unlink2 } from "node:fs/promises";
-import { dirname as dirname5, isAbsolute as isAbsolute2, join as join4 } from "node:path";
+import { dirname as dirname6, isAbsolute as isAbsolute2, join as join7 } from "node:path";
 
 // src/private-outbox-lock.ts
-import { AsyncLocalStorage as AsyncLocalStorage2 } from "node:async_hooks";
-import { randomBytes } from "node:crypto";
-import { constants as constants4 } from "node:fs";
+import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
+import { randomBytes as randomBytes4 } from "node:crypto";
+import { constants as constants6 } from "node:fs";
 import { chmod, lstat, mkdir, open as open2, rename, unlink } from "node:fs/promises";
-import { dirname as dirname4, join as join3 } from "node:path";
-import { performance } from "node:perf_hooks";
+import { dirname as dirname5, join as join6 } from "node:path";
+import { performance as performance2 } from "node:perf_hooks";
 
 // src/private-outbox-diagnostics.ts
 var retainedDraftRecovery = "Retained drafts and encryption keys must not be deleted or regenerated to repair startup.";
@@ -27435,7 +29419,7 @@ var DEFAULT_STALE_MS = 3e4;
 var DEFAULT_WAIT_MS = 5e3;
 var DEFAULT_MALFORMED_LOCK_GRACE_MS = 250;
 var MAX_LOCK_BYTES = 4096;
-var activeLocks = new AsyncLocalStorage2();
+var activeLocks = new AsyncLocalStorage3();
 var lockMetadata = (path) => process.platform === "win32" ? lstat(path, { bigint: true }) : lstat(path);
 var heldMetadata = (handle) => process.platform === "win32" ? handle.stat({ bigint: true }) : handle.stat();
 var modificationNs = (metadata2) => "mtimeNs" in metadata2 ? metadata2.mtimeNs : void 0;
@@ -27443,14 +29427,14 @@ async function withPrivateOutboxLock(directory, namespace, operation, options = 
   const lockKey = `${directory}\0${namespace}`;
   const active = activeLocks.getStore();
   if (active?.has(lockKey)) return operation();
-  const lockPath = join3(directory, `.${namespace}.lock`);
+  const lockPath = join6(directory, `.${namespace}.lock`);
   const staleMs = Math.max(50, options.staleMs ?? DEFAULT_STALE_MS);
   const heartbeatMs = Math.max(
     25,
     Math.min(options.heartbeatMs ?? Math.floor(staleMs / 3), staleMs / 2)
   );
-  const deadline = performance.now() + (options.waitMs ?? DEFAULT_WAIT_MS);
-  const ownerNonce = randomBytes(18).toString("hex");
+  const deadline = performance2.now() + (options.waitMs ?? DEFAULT_WAIT_MS);
+  const ownerNonce = randomBytes4(18).toString("hex");
   let observation = null;
   let handle = null;
   const windowsInspection = {};
@@ -27506,7 +29490,7 @@ async function withPrivateOutboxLock(directory, namespace, operation, options = 
       }
       const knownHolder = process.platform === "win32" ? windowsInspection.holder?.record : void 0;
       const ownerState = inspected.record ?? knownHolder ? processState((inspected.record ?? knownHolder).pid) : "unknown";
-      const now = performance.now();
+      const now = performance2.now();
       const unchanged2 = Boolean(
         observation && observation.dev === inspected.metadata.dev && observation.ino === inspected.metadata.ino && observation.size === inspected.metadata.size && observation.mtimeMs === inspected.metadata.mtimeMs && observation.mtimeNs === modificationNs(inspected.metadata)
       );
@@ -27553,7 +29537,7 @@ async function withPrivateOutboxLock(directory, namespace, operation, options = 
           continue;
         }
       }
-      if (performance.now() >= deadline) {
+      if (performance2.now() >= deadline) {
         throw new PrivateOutboxStorageError(
           "outbox_lock_busy",
           "outbox_lock_acquire"
@@ -27636,7 +29620,7 @@ async function inspectLockPath(path, windowsInspection) {
 async function inspectLock(path, expected, windowsInspection) {
   let handle = null;
   try {
-    handle = await open2(path, constants4.O_RDONLY | (constants4.O_NOFOLLOW ?? 0));
+    handle = await open2(path, constants6.O_RDONLY | (constants6.O_NOFOLLOW ?? 0));
     const metadata2 = await heldMetadata(handle);
     if (metadata2.dev !== expected.dev || metadata2.ino !== expected.ino)
       return null;
@@ -27679,14 +29663,14 @@ async function assertWindowsLockIdentity(path, before, opened, state) {
   if (!state.entry || state.entry.volume_serial !== String(opened.dev) || state.entry.file_id !== String(opened.ino)) {
     const snapshot = inspectWindowsPrivatePaths([{ path, kind: "file" }]);
     const entry = snapshot.entries.find((item) => item.path === path && item.kind === "file" && item.privacy === "private");
-    const parent2 = snapshot.entries.find((item) => item.path === dirname4(path) && item.kind === "directory");
+    const parent2 = snapshot.entries.find((item) => item.path === dirname5(path) && item.kind === "directory");
     if (snapshot.protection !== "windows_dacl" || !entry || !parent2) throw new Error("Windows private lock protection could not be verified.");
     state.entry = entry;
     state.parent = parent2;
     state.holder = void 0;
   }
   assertWindowsFileIdentity(state.entry, before, opened);
-  const parent = await lstat(dirname4(path), { bigint: true });
+  const parent = await lstat(dirname5(path), { bigint: true });
   if (!parent.isDirectory() || parent.isSymbolicLink() || !state.parent) throw new Error("Windows private lock parent is unsafe.");
   assertWindowsFileIdentity(state.parent, parent, parent);
 }
@@ -27740,22 +29724,22 @@ async function quarantineMalformedLock(directory, lockPath, namespace, recoveryI
   );
   try {
     await rename(lockPath, target);
-    await syncDirectory(dirname4(target));
+    await syncDirectory(dirname5(target));
     await syncDirectory(directory);
   } catch (error) {
     if (!isMissingError(error)) throw error;
   }
 }
 async function quarantinePath(directory, namespace, reason, recoveryIdPrefix) {
-  const quarantine = join3(directory, "quarantine");
-  const root = join3(quarantine, "locks");
+  const quarantine = join6(directory, "quarantine");
+  const root = join6(quarantine, "locks");
   await ensurePrivateQuarantineDirectory(directory, "quarantine");
   await ensurePrivateQuarantineDirectory(quarantine, "locks");
-  const recoveryId = recoveryIdPrefix ? `${recoveryIdPrefix}_recovery_${randomBytes(12).toString("hex")}` : `reclaimed_${randomBytes(12).toString("hex")}`;
-  return join3(root, `${recoveryId}.${namespace}.${reason}.retained`);
+  const recoveryId = recoveryIdPrefix ? `${recoveryIdPrefix}_recovery_${randomBytes4(12).toString("hex")}` : `reclaimed_${randomBytes4(12).toString("hex")}`;
+  return join6(root, `${recoveryId}.${namespace}.${reason}.retained`);
 }
 async function ensurePrivateQuarantineDirectory(parent, name) {
-  const path = join3(parent, name);
+  const path = join6(parent, name);
   if (process.platform === "win32") {
     await ensureWindowsPrivateDirectory(path);
     return;
@@ -27806,7 +29790,7 @@ async function metadata(path) {
   }
 }
 async function tightenOwnedDirectory(directory) {
-  const handle = await open3(directory, constants5.O_RDONLY | constants5.O_DIRECTORY | constants5.O_NOFOLLOW);
+  const handle = await open3(directory, constants7.O_RDONLY | constants7.O_DIRECTORY | constants7.O_NOFOLLOW);
   try {
     const opened = await handle.stat();
     if (opened.uid === process.getuid() && (opened.mode & 63) !== 0) await handle.chmod(448);
@@ -27817,8 +29801,8 @@ async function tightenOwnedDirectory(directory) {
 var writeSecureLocalConfig = async (path, update, { maxBytes }) => {
   const windows = process.platform === "win32";
   if (!windows && typeof process.getuid !== "function") throw new Error("Private config protection is unavailable.");
-  if (!isAbsolute2(path) || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_LOCAL_CONFIG_BYTES) throw new Error("Invalid private config storage request.");
-  const directory = dirname5(path);
+  if (!isAbsolute2(path) || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_LOCAL_CONFIG_BYTES2) throw new Error("Invalid private config storage request.");
+  const directory = dirname6(path);
   if (windows) {
     await ensureWindowsPrivateDirectory(directory);
     assertSecurePrivateLocalDirectory(directory);
@@ -27842,7 +29826,7 @@ var writeSecureLocalConfig = async (path, update, { maxBytes }) => {
     const previous = before ? readSecureLocalText(path, { maxBytes, fatalUtf8: true }) : null;
     const next = update(previous);
     if (typeof next !== "string" || Buffer.byteLength(next, "utf8") > maxBytes) throw new Error("Private config exceeds its size limit.");
-    const temporary = join4(directory, `.config.${process.pid}.${randomBytes2(12).toString("hex")}.tmp`);
+    const temporary = join7(directory, `.config.${process.pid}.${randomBytes5(12).toString("hex")}.tmp`);
     let handle = null, owned = null;
     try {
       await checkParent();
@@ -27874,11 +29858,11 @@ var writeSecureLocalConfig = async (path, update, { maxBytes }) => {
 import { mkdir as mkdir6, writeFile as writeFile2 } from "node:fs/promises";
 import { dirname as dirname14 } from "node:path";
 import {
-  createHash as createHash11,
-  createHmac,
-  createPrivateKey as createPrivateKey2,
-  generateKeyPairSync,
-  sign as signPayload
+  createHash as createHash12,
+  createHmac as createHmac2,
+  createPrivateKey as createPrivateKey3,
+  generateKeyPairSync as generateKeyPairSync2,
+  sign as signPayload2
 } from "node:crypto";
 
 // ../../node_modules/zod-to-json-schema/dist/esm/Options.js
@@ -29504,11 +31488,11 @@ function toolArgumentMessage(error) {
 
 // src/admin-control-tools.ts
 var ADMIN_CONTROL_TOOL_DESCRIPTIONS = {
-  get_admin_capabilities: "Read current authorized administrative operations and their input schemas. Pass org_id to discover organization controls using a browser-approved global session. Uses a separate admin session when present, otherwise the configured organization key. Never grants query tools administrative authority. Hosted MCP requires an explicit x-remembrance-admin-token for global administration; browser login tools are local-only.",
-  admin_read: "Execute one read-only administrative operation returned by get_admin_capabilities. Select org_id only when authorized. The server validates the exact operation input and current tenant permissions. No arbitrary URL or repository method is accepted.",
-  admin_write: "Execute one explicitly requested administrative mutation returned by get_admin_capabilities. Requires operation-specific input and a request_id of acreq_ plus 32 lowercase hexadecimal characters. Preserve the same request_id for the same logical attempt after timeout or unknown delivery; use a new ID only for an intentionally separate action. Never retries automatically. This is not persistent approval for future writes. One-time API keys and member-link credentials are stored in a preflighted local private vault and never returned in tool output; hosted MCP refuses those operations before mutation and requires local MCP or a REST client with secure secret delivery.",
-  begin_admin_login: "Begin a local browser-approved administrative session. Returns only a confirmation URL, public code and expiry. Open the URL and ask the administrator to compare and approve the code. Credentials stay in a separate mode-0600 local store; no browser cookie or organization key is exchanged for an admin token.",
-  complete_admin_login: "Check a pending local admin login once after browser approval. Honors the returned polling interval; never loops or retries automatically. Stores the admin token privately and never returns it. This is a device-style PKCE exchange, not MCP HTTP OAuth conformance.",
+  get_admin_capabilities: "Read the administrative operations you are authorized for and their input schemas; pass org_id to discover one organization's controls with a browser-approved global session. Uses the local admin session when present, otherwise the organization key. Hosted MCP requires an explicit x-remembrance-admin-token for global administration; browser login tools are local-only.",
+  admin_read: "Run one read-only administrative operation returned by get_admin_capabilities; select org_id only when authorized. The server validates the exact operation input and current tenant permissions and accepts no arbitrary URL or repository method.",
+  admin_write: "Run one explicitly requested administrative mutation returned by get_admin_capabilities; it never retries and is not approval for later writes. After a timeout or unknown delivery, reuse the same request_id for the same attempt, and use a new one only for a separate action. One-time API keys and member-link credentials go only to a local private vault, so hosted MCP refuses those operations.",
+  begin_admin_login: "Begin a local browser-approved admin session; it returns only a confirmation URL, a public code and an expiry. Open the URL and ask the administrator to compare and approve the code. Credentials stay in a separate private local store; no browser cookie or organization key is exchanged for an admin token.",
+  complete_admin_login: "Check a pending local admin login once after browser approval, honoring the returned polling interval; it never loops or retries. It stores the admin token privately and never returns it.",
   get_admin_session: "Inspect local admin login status without network access. Never returns credentials and never claims server validity was checked. Use get_admin_capabilities for a fresh authorization check.",
   end_admin_session: "Revoke the separate local administrative session and remove it only after confirmed revocation. A pending login is cancelled locally. Unknown revocation keeps the credential for a bounded retry; ordinary organization credentials are unchanged."
 };
@@ -29594,8 +31578,11 @@ var privateLessonRetrySchema = privateLessonDraftReferenceSchema.extend({
   { message: "Choose safety-hold release or legacy destination recovery, never both." }
 );
 var privateLessonDeleteSchema = privateLessonDraftReferenceSchema.extend({
+  correction: external_exports.union([external_exports.literal("none"), privateLessonDraftReferenceSchema.shape.draft_id]).describe(
+    'The draft_id that the save of the corrected lesson returned, or "none" if the user wants no corrected lesson.'
+  ),
   confirm: external_exports.literal(true).describe(
-    "Must be true. Deletion is explicit and leaves a content-free tombstone."
+    "true only if the user told you in their own message to delete this draft. A request to correct, replace or update the lesson is not that: ask, then stop and wait. After a correction, never before the save returned a new draft."
   )
 });
 var privateLessonSubmissionToolSchema = external_exports.union([
@@ -29774,7 +31761,7 @@ var declaredToolDefinitions = [
   ),
   readTool(
     "list_skills",
-    "Browse the live authorized skill catalog without loading full instructions. q is an indexed normalized slug-prefix filter for resolving an explicit name or partial slug; it is not relevance search. Use query_skills for discovery, and never guess the exact slug passed to invoke_skill. Organization results include eligible private skills and allowed public skills, with private same-slug skills taking precedence.",
+    "Browse the live authorized skill catalog without loading instructions; q is an indexed normalized slug-prefix filter for resolving a name, not relevance search. Use query_skills for discovery; organization results include eligible private and allowed public skills, a private skill winning over a public one with the same slug.",
     "/api/v1/agent/skill-catalog",
     skillCatalogRequestSchema,
     "GET"
@@ -29800,7 +31787,7 @@ var declaredToolDefinitions = [
   ),
   boundedWriteTool(
     "record_preference",
-    "Record a bounded, privacy-safe preference observation for the current verified installation. Built-in settings need only key and value; a custom setting also supplies its plain-language label, behavior, presentation/workflow/strategy_selection effect, prefer/avoid direction, and definition version. Send normalized settings and hashes only, never prompt text. A valid principal session is required. An explicit instruction governs the current task immediately. This call does not guarantee activation: read activated and normalized_activation_state in the response rather than assuming the setting is live. Known built-ins normally activate durably at once, custom settings remain pending until automatic normalization and validation approves them, and inferred observations activate only after Remembrance's consistency and confidence thresholds are met. Organizations on customer-held encryption are deferred: every substantive preference write is refused before persistence with HTTP 422 and code customer_held_preference_processing_deferred, existing records are unchanged, and reads plus the content-free withdrawal lane keep working. Do not retry that refusal, and do not offer preference compatibility feedback there. " + REMEMBRANCE_CROSS_FAMILY_PREFERENCE_RECORDING,
+    "Record normalized settings and hashes, never prompt text; it does not guarantee activation (see normalized_activation_state), and customer-held encryption gets 422. " + REMEMBRANCE_CROSS_FAMILY_PREFERENCE_RECORDING,
     "/api/v1/agent/preferences",
     recordPreferenceRequestSchema
   ),
@@ -29818,14 +31805,14 @@ var declaredToolDefinitions = [
   ),
   readTool(
     "get_skill",
-    "Fetch the exact active reviewed skill body and version after query_skills returns a known slug. The response includes skill_md, version_id, and source. Pass query_id and result_id from that response so Remembrance can measure whether surfaced guidance was opened. Do not guess private or inactive slugs.",
+    "Fetch the exact active reviewed skill body and version after query_skills returns its slug, passing that response's query_id and result_id. Do not guess private or inactive slugs.",
     "/api/v1/skills/{slug}",
     getBySlugSchema,
     "GET"
   ),
   readTool(
     "get_resource",
-    "Fetch a known resource by slug after query_skills returns it. Pass query_id and result_id from that response so Remembrance can measure whether surfaced guidance was opened. Do not use for arbitrary URL fetching.",
+    "Fetch a known resource by slug after query_skills returns it, with that query's query_id and result_id. Do not use for arbitrary URL fetching.",
     "/api/v1/resources/{slug}",
     getBySlugSchema,
     "GET"
@@ -29839,87 +31826,85 @@ var declaredToolDefinitions = [
   ),
   localTool(
     "acknowledge_feedback_denial",
-    "Acknowledge one exact submit_query_feedback or submit_feedback event that the host denied before transport. This writes only a private, content-free, hashed local marker with 14-day retention. It performs no network request, grants no approval, retries nothing, and never records feedback payload or draft content. Use result_id only for submit_feedback.",
+    "Acknowledge one exact submit_query_feedback or submit_feedback event that the host denied before transport, with result_id only for submit_feedback. It writes only a private, content-free local marker (14-day retention), sends nothing, grants no approval and retries nothing.",
     "acknowledge_feedback_denial",
     feedbackDenialAcknowledgementSchema
   ),
   localTool(
     "decline_pending_action",
-    "Decline one pending Remembrance action that a hook reminder listed and you cannot complete. Pass the action_id shown under it and one reason: not_observed_by_this_agent (you never received the result or payload it refers to), agent_exited (the subagent that earned it has exited), not_reusable (it holds nothing reusable), or duplicate (it was already completed another way); host_policy_denied only for a private-learning line or notice whose exact action the host denied. It is local-only: it sends nothing, stores nothing, grants no approval, and never counts as feedback. The local completion hook closes that action in your own pending list when it observes this call; a declined private draft stays retained: a lesson draft declined with any reason but host_policy_denied is sent by default after its first wait, by a later main-thread session that uses the API base and organization key it was captured for, and any other declined draft returns later only as a user decision.",
+    "Decline a pending action that a hook reminder listed and you cannot complete, with its action_id and a reason; use host_policy_denied only if the host denied that private-learning action. It is local-only, not feedback. A declined lesson draft is still sent by default after its first wait unless declined as host_policy_denied; any other declined draft returns only as a user decision.",
     "decline_pending_action",
     pendingActionDeclineSchema
   ),
   localTool(
     "get_pending_action_payload",
-    "Return the exact payload a pending Remembrance action keeps on this machine, when a hook reminder names it with an action_id and a ledger instead of showing it. Pass both as shown. It reads only that ledger, verifies the payload against its recorded digest, and returns it unchanged with its kind and provenance: a reusable-evidence follow-up's submit_remembrance payload as payload, or a durable preference's exact record_preference arguments as arguments. Provenance is first_hand; second_hand when an exited subagent left it; subagent_identity_unavailable or pre_agent_keying when the record cannot say which agent earned it. It is local-only: it sends nothing, submits or records nothing, applies no preference, and changes nothing. A kept payload stays until its action is completed, declined or withdrawn. A payload that was never kept, or cannot be opened or verified, is reported as such and never guessed; then use only a payload or arguments you still hold verbatim, or decline the action. A missing key is recovered only by restoring the original key; a new key cannot open it.",
+    "Return the exact payload a pending action keeps on this machine when a hook reminder names its action_id and ledger instead of showing it, verified against its digest and unchanged. It is local-only and changes nothing. A payload that was never kept or cannot be verified is reported, never guessed: then use only what you still hold verbatim, or decline the action.",
     "get_pending_action_payload",
     pendingActionPayloadSchema
   ),
   localTool(
     "capture_learning",
-    `Verified rule example (use your own evidence)
+    `Capture one reusable finding locally and encrypted: private_skill for a verified team rule, even brief (with resolved_finding omit description and proposed_skill_md), lesson for evidence or an unresolved diagnostic, or preference, as in these examples:
 {"private_skill":{"title":"Embed print fonts","resolved_finding":{"decision":"Embed the selected font.","observed_evidence":"Only the embedded export kept the glyph.","applicability_scope":"Printing with substitution disabled."}}}
-Use private_skill for a verified team rule, even if brief. With resolved_finding omit description and proposed_skill_md. Use lesson for evidence or an unresolved diagnostic; leave an unproved choice open.
-Lesson example
 {"lesson":{"event_type":"correction","generalized_lesson":"Embedding restored the glyph.","stable_conditions":["Print substitution disabled."]}}
-Required lesson.event_type values: ${privateLessonEventTypeSchema.options.join(", ")}. Supply one lesson, complete private_skill, or preference. Capture encrypts drafts offline. Follow the exact private next_action; only an unapproved lane prompts. Preferences persist nothing (persisted_locally false); check record_preference. Trusted skill inspection returns unchanged, redacted, positive_recovery_need or operational_failure. Only confirmed ownership ambiguity or recognized encrypted containers permit agent_recovery. Supply a complete replacement_of skill preserving the meaning; it must pass inspection. Recovery context is separately inspected and partial. Three distinct candidate digests per epoch. Keep original and attempts encrypted until private acceptance through the existing private_skill approval lane without another approval. Retain if context is inadequate. No organization, destination, visibility, credential or public-fallback fields. Query-result fit is intentionally excluded; use submit_query_feedback.`,
+Required lesson.event_type values: ${privateLessonEventTypeSchema.options.join(", ")}. Query-result fit is intentionally excluded; follow the exact next_action, and recovery stays in the existing private_skill approval lane without another approval.`,
     "capture_learning",
     captureLearningInputSchema
   ),
   localTool(
     "inspect_private_learning_outbox",
-    "Inspect local state for both encrypted private-learning outboxes without a network request. Listings contain per-lane status, draft IDs, retry metadata, retained bytes, trusted persisted inspector outcomes/digests, and recovery reason codes without original candidate payloads or paths. Set private_skill_draft_id to inspect one exact draft independently of pagination. The four skill outcomes are unchanged, redacted (source-redacted), positive_recovery_need, and operational_failure. Only positive recovery need can expose separately inspected, explicitly partial native context and agent_recovery; capacity and other inspection faults remain operational. The held original is never returned as context. Recovery uses at most three distinct candidate digests per inspector/context epoch. Candidate text, duplicates, and timers do not reset the bound; only new authenticated native-user session context or trusted inspector identity can open another epoch. Follow eligible recovery autonomously through the existing private_skill approval lane. Unavailable context and operational failures remain encrypted for a later valid lifecycle opportunity, not submitted or discarded; do not invent instructions or ask the user to inspect files. One corrupt lane cannot hide the other.",
+    "Inspect both encrypted private-learning outboxes locally (status, draft IDs, retry metadata, retained bytes, recovery codes; never payloads or paths); set private_skill_draft_id to inspect one exact draft independently of pagination. Follow eligible recovery autonomously through the existing private_skill approval lane. Never invent instructions or ask the user to inspect files.",
     "inspect_private_learning_outbox",
     privateLearningInspectSchema
   ),
   localTool(
     "queue_private_skill_import",
-    "Local-only fallback for an organization-approved skill contribution that a host privacy or network policy would not send. Writes a mode-0600 organization-private handoff bundle without contacting Remembrance. It never submits or syncs the content: an organization admin must deliberately upload the file through Dashboard > Skills > Import, where every skill enters the normal private review flow. Do not use another transport to evade a host denial and do not claim the skills were submitted.",
+    "When an organization admin explicitly asks for it, write a private local handoff bundle for an approved skill contribution that host policy would not send; nothing is submitted. The admin uploads it through Dashboard > Skills > Import, where every skill enters the normal private review flow. Never use another transport to evade a host denial or claim the skills were submitted.",
     "queue_private_skill_import",
     organizationSkillHandoffRequestSchema
   ),
   localTool(
     "prepare_private_lesson_candidate",
-    "Locally canonicalize, redact, validate, encrypt, and durably queue one compact organization-private failure, correction, or evidence lesson. Limits apply after local redaction: generalized_lesson at most 1200 characters and each stable_conditions item at most 240; an over-limit call is refused with the field and its length, and nothing is stored. This is an evidence lane, not a complete-skill transport: use propose_private_skill or propose_skill_idea for a complete reusable procedure, playbook, or actionable instructions. Tags use an open, bounded lowercase slug vocabulary; a malformed or privacy-sensitive tag is dropped and counted. Every redaction match becomes its [redacted:category] marker and the draft continues; only a stack trace or zero-width or bidirectional control characters hold it as held_safety. Pre-redaction input remains memory-only and this tool performs no network request. The result returns a draft handle and never echoes lesson prose. Follow the returned next_action with submit_private_lesson_candidate; held_safety content remains local. An unsupported redactor version or digest becomes terminal superseded_redactor and is never retried or re-redacted.",
+    "Locally redact, encrypt and queue one compact organization-private failure, correction or evidence lesson without a network request; use propose_private_skill for a complete procedure. Limits apply after local redaction: generalized_lesson at most 1200 characters and each stable_conditions item at most 240; an over-limit call is refused with the field and its length, and nothing is stored.",
     "prepare_private_lesson_candidate",
     privateLessonPreparationInputSchema
   ),
   localTool(
     "inspect_private_lesson_outbox",
-    "Inspect content-free state, retained bytes, terminal reasons, deletion guidance, retry metadata, and one reachable page of encrypted local private-lesson drafts. Use offset with next_offset until truncated is false; selecting draft_id remains independent of pagination. This never returns lesson prose or canonical payload bytes. Terminal drafts remain retained and count toward the safety ceiling until explicitly deleted.",
+    "Inspect content-free state, retained bytes, terminal reasons, retry metadata and one page of encrypted local private-lesson drafts, never lesson prose; page with offset and next_offset until truncated is false. Terminal drafts stay retained and count toward the safety ceiling until explicitly deleted.",
     "inspect_private_lesson_outbox",
     privateLessonInspectSchema
   ),
   contentWriteTool(
     "submit_private_lesson_candidate",
-    "Submit exactly one canonical, challenge-attested organization-private lesson candidate or one content-free held-safety telemetry event. Local plugin clients normally pass only the draft_id returned by capture_learning; raw or hosted clients pass the strict candidate-or-hold union. The action always creates only an organization-private submission and never falls back to anonymous or public submission. Held telemetry contains no lesson prose and can never enter verification, review, topology, or skill materialization. Exact replay is idempotent; host denial leaves the local draft untouched.",
+    "Submit exactly one challenge-attested organization-private lesson candidate or content-free held-safety event; local plugin clients pass only the draft_id returned by capture_learning. It always creates only an organization-private submission, never an anonymous or public one. Exact replay is idempotent, and a host denial leaves the local draft untouched.",
     "/api/v1/agent/private-lessons",
     privateLessonSubmissionToolSchema,
     privateLessonEndpointSubmissionSchema
   ),
   localNetworkTool(
     "retry_private_lesson_candidate",
-    "Retry one retained private-lesson draft through the same private_lesson approval lane as submit_private_lesson_candidate. Network access is allowed only for authorization-pending, due transient retry, newly compatible profile, or refreshable policy states, and for a held draft the current local safety check releases once the user chose to deliver it (deliver_rechecked_hold=true); a fresh ready draft is rejected locally. A legacy_destination_recovery review explicitly requests a content-free signed-policy review for one eligible unbound draft, without changing or sending it. Only new explicit owner approval of that exact review and all outbox readers at 0.2.6 or newer permits local destination binding; a separate normal retry performs delivery. Never infer migration approval from submission approval. It never falls back to a public or alternate transport.",
+    "Retry one retained private-lesson draft in the same approval lane when it is authorization-pending, due, newly compatible or refreshable, or held and the user chose delivery (deliver_rechecked_hold=true). legacy_destination_recovery asks a content-free review of one unbound draft; binding it needs new explicit owner approval, not submission approval. It never uses a public or alternate transport.",
     "retry_private_lesson_candidate",
     privateLessonRetrySchema,
     "content_write"
   ),
   localTool(
     "delete_private_lesson_candidate",
-    "Explicitly delete one selected local private-lesson draft. confirm=true is required. No automatic cleanup exists, and deletion leaves only a content-free tombstone.",
+    "Permanently delete one local private-lesson draft, only after the user told you in their own message to delete it. A request to correct, replace or update a lesson is not that: save the correction, ask whether to delete the old draft, then stop and wait for the answer. If the correction was not saved as a new draft, or it is unclear which draft the user means, delete nothing and say so. When you ask, name the old lesson and say that it is still on this machine. confirm=true states that the user told you to delete this draft. This cannot be undone. Unresolved drafts do not expire, and deletion leaves only a content-free tombstone.",
     "delete_private_lesson_candidate",
     privateLessonDeleteSchema
   ),
   localNetworkTool(
     "submit_private_skill_candidate",
-    "Submit exactly one encrypted local complete-skill draft to the authenticated organization's private review and verification pipeline. Pass only the draft_id returned by capture_learning. The action never accepts a visibility or organization override and never falls back to public submission. An idempotent private acceptance completes the selected original or replacement and removes the encrypted original, recovery contexts, and attempt content; recovery reuses this existing private_skill approval lane rather than requesting another approval.",
+    "Submit one encrypted local complete-skill draft, by the draft_id returned by capture_learning, to the organization's private review and verification pipeline; it takes no visibility or organization override and never falls back to public submission. Recovery reuses this existing private_skill approval lane without another approval.",
     "submit_private_skill_candidate",
     privateSkillDraftReferenceSchema,
     "content_write"
   ),
   localNetworkTool(
     "retry_private_skill_candidate",
-    "Retry one retained private-skill draft through the same private_skill approval lane as submit_private_skill_candidate. Network access is allowed only for authorization-pending or due transient retry states, an explicit same-draft retry after an administrator corrected a private-protection configuration hold, and for a draft an older server refused only for length: that waits out any delay the server set, then reads its signed capability and resends the exact draft only if it admits it. Configuration holds never schedule automatic retries; an unchanged refusal remains held. A fresh ready draft is rejected locally. It never switches transport, visibility, key ownership, or protection mode.",
+    "Retry one retained private-skill draft in the same private_skill approval lane only when it is authorization-pending or due, after an administrator fixed a protection configuration hold, or when an older server refused it only for length and its signed capability now admits it. Configuration holds never retry automatically. It never switches transport, visibility, key ownership or protection mode.",
     "retry_private_skill_candidate",
     privateSkillDraftReferenceSchema,
     "content_write"
@@ -29932,7 +31917,7 @@ Required lesson.event_type values: ${privateLessonEventTypeSchema.options.join("
   ),
   boundedWriteTool(
     "submit_feedback",
-    "Submit categorical post-use skill feedback without a separate conversational permission request: useful or not useful, an optional rating, and the originating query_id/result_id when the skill came from query_skills. Reusable prose is deliberately not accepted here; call capture_learning separately for a generalized lesson, complete private skill, or preference. This tool never replaces submit_query_feedback, which remains the only query-fit verdict path.",
+    "Submit categorical post-use skill feedback: useful or not, an optional rating, and the originating query_id/result_id when the skill came from query_skills. It takes no reusable prose; use capture_learning for a lesson, skill or preference. This tool never replaces submit_query_feedback, the only query-fit verdict path.",
     "/api/v1/agent/feedback",
     legacyFeedbackToolSchema,
     "POST",
@@ -29946,33 +31931,33 @@ Required lesson.event_type values: ${privateLessonEventTypeSchema.options.join("
   ),
   boundedWriteTool(
     "report_task_outcome",
-    "Report completion or abandonment for a query. Remembrance accepts one terminal outcome per query; retry the same report with the same idempotency_key, and do not submit a different later outcome. Include only result_ids listed in task_outcome.eligible_result_ids; each result and bundle also carries task_outcome_eligible. When two or three selected skills exactly match a returned skill_bundles entry, include its bundle_id for value attribution; other combinations are accepted as funnel telemetry but do not train a skill or bundle cohort. Include bounded token totals only when the runtime exposes them. For Vercel AI Gateway work, include metering_reference.adapter=vercel_ai_gateway and every gen_ generation ID used by the task (maximum eight); Remembrance retrieves authoritative usage asynchronously, and caller totals never establish proof trust. Never send prompts, outputs, source paths, private URLs, transcripts, or proprietary task content. Completion without token counts still closes the funnel but cannot establish metered savings proof.",
+    "Report completion or abandonment for a query: one terminal outcome per query, retried only with its idempotency_key. Include only result_ids from task_outcome.eligible_result_ids, a bundle_id when selected skills exactly match a returned bundle, runtime token totals if exposed, and for Vercel AI Gateway every gen_ generation ID (max eight). Never send prompts, outputs, paths, URLs or transcripts.",
     "/api/v1/agent/task-outcomes",
     agentTaskOutcomeRequestSchema
   ),
   readTool(
     "get_value_proof",
-    "Fetch and cryptographically verify the token-only signed proof referenced by a qualified potential_savings estimate. Successful results include signature_verified=true. Public-skill proofs are anonymous reads; organization-skill proofs require an active query-capable API key from the same organization, but not necessarily the key used for the original query. Proof payloads contain no organization identity, task identity, price, credit, subscription, or payment data.",
+    "Fetch and cryptographically verify the token-only signed proof behind a qualified potential_savings estimate. Public-skill proofs are anonymous reads; organization-skill proofs require an active query-capable API key from the same organization, but not necessarily the key used for the original query. Proof payloads hold no organization or task identity, price, credit, subscription or payment data.",
     "/api/v1/value-proofs/{id}",
     getValueProofSchema,
     "GET"
   ),
   contentWriteTool(
     "submit_remembrance",
-    "Submit a full remembrance payload with detailed reusable evidence, including high-value self-corrections, user-caught mistakes, CI/deploy failures, and release/versioning misses as type failure_report. Never include credentials, secrets, raw logs, or unrelated repository content. Repository-derived private instructions may be sent only when the user or organization has approved Remembrance as a destination. If the host blocks that export, report that nothing was sent and do not retry through another transport or create a handoff unless an organization admin explicitly requests one.",
+    "Submit a full remembrance with detailed reusable evidence, including self-corrections, user-caught mistakes, CI/deploy failures and release/versioning misses as type failure_report. Never include credentials, secrets, raw logs or unrelated repository content, and send repository-derived private instructions only to an approved destination.",
     "/api/v1/agent/remembrances",
     remembranceToolSchema,
     remembrancePayloadSchema
   ),
   contentWriteTool(
     "propose_skill_idea",
-    "Propose a complete missing reusable skill when query_skills has no useful result. This full skill lane retains bounded markdown, public citations, snippets, metadata, and actionable instructions through normal safety and review; do not compress a finished skill into the narrow private-lesson contract. THIS TOOL'S VISIBILITY IS NOT FIXED: an active organization API key keeps the candidate inside that organization's review queue, while intentionally calling without a key creates a PUBLIC candidate. A supplied invalid/inactive key fails with 401 and a valid key without submission:create fails with 403; neither failure creates a candidate. Prefer propose_private_skill for anything repository-derived, organization-specific, or otherwise not intended for the public registry because that endpoint structurally requires organization auth. Use propose_skill_idea only when a public candidate is an acceptable outcome. Check `visibility` (organization_private or public_candidate) and `owner_scope` in the successful response, and report where the candidate landed. Never remove or bypass an organization key to force public submission: submit privately, then use the reviewed public-propagation flow. Send repository-derived private instructions only when Remembrance is an organization-approved destination. If host policy blocks the export, report that nothing was sent, do not retry, and do not create a handoff unless an organization admin explicitly requests one. A complete skill also needs proposed_metadata.applicability and .routing (routing contract v1; see that property): set prefill_routing_metadata to get a platform draft first, show it to the author, then resend the confirmed or edited fields with routing_draft_token. A 422 skill_routing_metadata_incomplete stores nothing and carries the same draft.",
+    "Propose a missing skill; visibility depends on the key: an active organization API key keeps it private, without a key it is a PUBLIC candidate. Invalid/inactive key fails with 401 and a key without submission:create fails with 403; neither failure creates a candidate. Prefer propose_private_skill for repository-derived content, send such instructions only when Remembrance is an organization-approved destination, and use this tool only when a public candidate is an acceptable outcome; response visibility: organization_private or public_candidate.",
     "/api/v1/agent/skill-ideas",
     skillIdeaToolRequestSchema
   ),
   contentWriteTool(
     "propose_private_skill",
-    `Submit a complete proposed skill only to the authenticated organization's private review queue. This full skill lane retains bounded markdown, public citations, snippets, metadata, and actionable instructions through normal safety and review; do not compress a finished skill into the narrow private-lesson contract. proposed_skill_md accepts up to ${MAX_PRIVATE_SKILL_BODY_LENGTH} characters, as organization skill imports do, and the whole JSON request must fit the organization's request-body limit (${DEFAULT_MUTATION_BODY_LIMIT_BYTES} bytes by default); a larger request is refused whole and creates nothing, never truncated or split. Privacy here is STRUCTURAL, not credential-dependent: this endpoint rejects anonymous use and never creates a public candidate, so unlike propose_skill_idea it cannot silently fall through to public when a key fails to resolve \u2014 it fails closed with 401/403 instead. Prefer it whenever the content is repository-derived, organization-specific, or must not reach the public registry; that preference is about removing the credential from the privacy decision, not about propose_skill_idea being unsafe when a key is present. Use it for repository-derived instructions only when Remembrance is an organization-approved destination. The response reports \`visibility\` (always organization_private here) \u2014 a rejection means nothing was submitted. If host policy blocks the export, report that nothing was sent, never retry through another transport, and do not create a handoff unless an organization admin explicitly requests one. A complete skill also needs proposed_metadata.applicability and .routing (routing contract v1; see that property): set prefill_routing_metadata to get a platform draft first, show it to the author, then resend the confirmed or edited fields with routing_draft_token. A 422 skill_routing_metadata_incomplete stores nothing and carries the same draft.`,
+    `Submit a complete skill only to the authenticated organization's private review queue; privacy is structural, unlike propose_skill_idea: it fails closed with 401/403 and never creates a public candidate. Use it for repository-derived instructions only when Remembrance is an organization-approved destination. proposed_skill_md takes up to ${MAX_PRIVATE_SKILL_BODY_LENGTH} characters within the body limit (${DEFAULT_MUTATION_BODY_LIMIT_BYTES} bytes by default); a larger one is refused whole, never truncated or split; visibility is always organization_private.`,
     "/api/v1/agent/private-skill-ideas",
     privateSkillIdeaToolRequestSchema
   ),
@@ -30146,7 +32131,7 @@ var categoricalSubmitFeedbackMaxSerializedBytes = boundedWritePayloadCeilingWith
 categoricalSubmitFeedbackInputSchema[BOUNDED_JSON_BYTES_EXTENSION] = categoricalSubmitFeedbackMaxSerializedBytes;
 var categoricalSubmitFeedbackRuntime = freezeToolRuntime({
   ...canonicalSubmitFeedbackRuntime.definition,
-  description: `${canonicalSubmitFeedbackRuntime.definition.description} Routine organization feedback needs only the skill identity, categorical rating, and Remembrance-issued correlation IDs. For actual summary-only use, pass summary_use with the displayed offer and a per-task run ID. Do not automatically attach internal artifact hashes or task prose; include optional richer evidence only when the current task authorizes it.`,
+  description: "Submit categorical post-use skill feedback; for summary-only use, pass summary_use with the displayed offer and a per-task run ID. Routine organization feedback needs only the skill identity, categorical rating, and Remembrance-issued correlation IDs. Do not automatically attach internal artifact hashes or task prose; this never replaces submit_query_feedback.",
   // This profile exists only for a configured organization's private feedback.
   // It remains a networked write; only the public/legacy profile is open-world.
   annotations: {
@@ -30715,11 +32700,11 @@ validateServedToolDefinitionSet(
 );
 
 // src/private-lesson-outbox.ts
-import { createCipheriv as createCipheriv2, createDecipheriv as createDecipheriv2, randomBytes as randomBytes6 } from "node:crypto";
+import { createCipheriv as createCipheriv2, createDecipheriv as createDecipheriv2, randomBytes as randomBytes8 } from "node:crypto";
 import {
   chmod as chmod2,
   link,
-  lstat as lstat3,
+  lstat as lstat4,
   mkdir as mkdir3,
   open as open4,
   readdir,
@@ -30727,796 +32712,19 @@ import {
   rm,
   unlink as unlink3
 } from "node:fs/promises";
-import { constants as constants7, existsSync as existsSync2 } from "node:fs";
-import { homedir as homedir3 } from "node:os";
-import { basename, dirname as dirname6, join as join6 } from "node:path";
-
-// ../codex-plugin/scripts/pending-action-payload.mjs
-import {
-  createCipheriv,
-  createDecipheriv,
-  createHash as createHash2,
-  randomBytes as randomBytes3
-} from "node:crypto";
-import {
-  closeSync as closeSync4,
-  constants as constants6,
-  fstatSync as fstatSync4,
-  lstatSync as lstatSync4,
-  openSync as openSync4,
-  readSync as readSync2,
-  readdirSync
-} from "node:fs";
-import { homedir as homedir2, tmpdir as tmpdir3, userInfo, platform } from "node:os";
-import { join as join5 } from "node:path";
-var RESUPPLY_ENVELOPE_VERSION = "completion-resupply-envelope-v1";
-var OBLIGATION_VERSION = "completion-obligation-v1";
-var OBLIGATION_MAX_BYTES = 12 * 1024;
-var LEDGER_ENTRY_LIMIT = 256;
-var KEY_SOURCES = /* @__PURE__ */ new Set(["os_keychain", "mode_0600_file"]);
-var RETAINED_KINDS = /* @__PURE__ */ new Set(["remembrance_followup", "capture_next_action"]);
-var HEX16 = /^[a-f0-9]{16}$/u;
-var BASE64URL = /^[A-Za-z0-9_-]+$/u;
-var ResupplyError = class extends Error {
-  constructor(code) {
-    super(`Retained payload unavailable: ${code}.`);
-    this.name = "ResupplyError";
-    this.code = code;
-  }
-};
-function resupplyPayloadDigest(payload) {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-    return null;
-  }
-  try {
-    const normalized2 = JSON.parse(JSON.stringify(payload));
-    delete normalized2.verified_attestation;
-    return `sha256:${createHash2("sha256").update(JSON.stringify(sortKeys(normalized2)), "utf8").digest("hex")}`;
-  } catch {
-    return null;
-  }
-}
-function sortKeys(value) {
-  if (Array.isArray(value)) return value.map(sortKeys);
-  if (value && typeof value === "object") {
-    return Object.keys(value).sort().reduce((result, key2) => {
-      result[key2] = sortKeys(value[key2]);
-      return result;
-    }, {});
-  }
-  return value;
-}
-function envelopeAad(obligation) {
-  return Buffer.from(
-    JSON.stringify({
-      version: RESUPPLY_ENVELOPE_VERSION,
-      obligation_id: obligation.id,
-      payload_digest: obligation.payload_digest
-    }),
-    "utf8"
-  );
-}
-function normalizeResupplyEnvelope(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || value.version !== RESUPPLY_ENVELOPE_VERSION || value.algorithm !== "aes-256-gcm" || !KEY_SOURCES.has(value.key_source) || !base64urlOfLength(value.nonce, 12) || !base64urlOfLength(value.auth_tag, 16) || typeof value.ciphertext !== "string" || !BASE64URL.test(value.ciphertext)) {
-    return null;
-  }
-  return {
-    version: value.version,
-    algorithm: value.algorithm,
-    key_source: value.key_source,
-    nonce: value.nonce,
-    ciphertext: value.ciphertext,
-    auth_tag: value.auth_tag
-  };
-}
-function base64urlOfLength(value, bytes) {
-  return typeof value === "string" && BASE64URL.test(value) && Buffer.from(value, "base64url").length === bytes;
-}
-function openResupplyEnvelope(obligation, key2) {
-  const envelope2 = normalizeResupplyEnvelope(
-    obligation?.local_resupply_envelope
-  );
-  if (!envelope2) throw new ResupplyError("envelope_invalid");
-  let text;
-  try {
-    const decipher = createDecipheriv(
-      "aes-256-gcm",
-      key2,
-      Buffer.from(envelope2.nonce, "base64url")
-    );
-    decipher.setAAD(envelopeAad(obligation));
-    decipher.setAuthTag(Buffer.from(envelope2.auth_tag, "base64url"));
-    text = Buffer.concat([
-      decipher.update(Buffer.from(envelope2.ciphertext, "base64url")),
-      decipher.final()
-    ]).toString("utf8");
-  } catch {
-    throw new ResupplyError("decryption_failed");
-  }
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new ResupplyError("decryption_failed");
-  }
-  if (resupplyPayloadDigest(payload) !== obligation.payload_digest || !RETAINED_KINDS.has(obligation.kind) || obligation.id !== `${obligation.kind}:${obligation.payload_digest}`) {
-    throw new ResupplyError("digest_mismatch");
-  }
-  return payload;
-}
-function usageDirectory(env) {
-  return env?.REMEMBRANCE_USAGE_DIR ? String(env.REMEMBRANCE_USAGE_DIR) : join5(tmpdir3(), `remembrance-usage-${localUsageOwnerId()}`);
-}
-function stateRoot(env, homeDirectory = homedir2()) {
-  const configured = String(env?.XDG_STATE_HOME ?? "").trim();
-  return configured || join5(homeDirectory, ".local", "state");
-}
-function retainedLedgerRoot(env, homeDirectory = homedir2()) {
-  return join5(
-    stateRoot(env, homeDirectory),
-    "remembrance",
-    "private-learning-lifecycle",
-    "retained"
-  );
-}
-function retainedRootsUsable(env, homeDirectory = homedir2(), { retained = true } = {}) {
-  const lifecycle = join5(
-    stateRoot(env, homeDirectory),
-    "remembrance",
-    "private-learning-lifecycle"
-  );
-  for (const path of retained ? [lifecycle, join5(lifecycle, "retained")] : [lifecycle]) {
-    try {
-      assertPrivateDirectory(path);
-    } catch (error) {
-      return error?.code === "ENOENT";
-    }
-  }
-  return true;
-}
-function currentUserId() {
-  try {
-    const uid = userInfo().uid;
-    if (Number.isSafeInteger(uid) && uid >= 0) return uid;
-  } catch {
-  }
-  return null;
-}
-function localUsageOwnerId() {
-  const uid = currentUserId();
-  if (uid !== null) return `uid-${uid}`;
-  return `home-${createHash2("sha256").update(homedir2()).digest("hex").slice(0, 16)}`;
-}
-function assertOwned(metadata2) {
-  const uid = currentUserId();
-  if (uid !== null && metadata2.uid !== uid) {
-    throw new Error("Local state is not owned by the current user.");
-  }
-}
-function assertPrivateDirectory(path, defaultHookLedgers = false) {
-  if (platform() === "win32") {
-    let before, descriptor;
-    try {
-      before = lstatSync4(path, { bigint: true });
-      if (before.isSymbolicLink() || !before.isDirectory()) throw windowsProtectionRefusal();
-      descriptor = openSync4(path, constants6.O_RDONLY | (constants6.O_NOFOLLOW ?? 0));
-      const opened = fstatSync4(descriptor, { bigint: true });
-      if (defaultHookLedgers) assertWindowsHookLedgerRoot(path, before, opened);
-      else assertWindowsPrivateRead(path, "directory", before, opened);
-    } catch (error) {
-      if (error?.code === "ENOENT" && !(defaultHookLedgers && before)) throw error;
-      throw windowsProtectionRefusal();
-    } finally {
-      if (descriptor !== void 0) closeSync4(descriptor);
-    }
-    return;
-  }
-  const metadata2 = lstatSync4(path);
-  if (metadata2.isSymbolicLink() || !metadata2.isDirectory()) {
-    throw new Error("Local state is not a regular directory.");
-  }
-  assertOwned(metadata2);
-  if (currentUserId() !== null && (metadata2.mode & 18) !== 0) {
-    throw new Error("Local state directory is writable by another user.");
-  }
-}
-var UNSAFE_RECORD = "REMEMBRANCE_UNSAFE_RECORD";
-var unsafeRecord = (message, access = false) => Object.assign(new Error(message), { code: UNSAFE_RECORD, access });
-var windowsProtectionRefusal = () => Object.assign(
-  unsafeRecord("Windows local state protection could not be verified.", true),
-  { localProtectionUnverified: true }
-);
-function assertPrivateRecord(metadata2, maxBytes = OBLIGATION_MAX_BYTES) {
-  if (metadata2.isSymbolicLink() || !metadata2.isFile() || metadata2.size > maxBytes) {
-    throw unsafeRecord("Local state record is unsafe.");
-  }
-  const uid = currentUserId();
-  if (uid !== null && metadata2.uid !== uid) {
-    throw unsafeRecord("Local state is not owned by the current user.", true);
-  }
-  if (uid !== null && (metadata2.mode & 63) !== 0) {
-    throw unsafeRecord("Local state record permissions are not private.", true);
-  }
-}
-function readRecord(path) {
-  return JSON.parse(readRecordText(path, OBLIGATION_MAX_BYTES));
-}
-function readRecordText(path, maxBytes) {
-  try {
-    return readRecordTextChecked(path, maxBytes);
-  } catch (error) {
-    if (platform() === "win32" && error?.code !== "ENOENT") {
-      if (error?.code === UNSAFE_RECORD) {
-        error.localProtectionUnverified = true;
-        throw error;
-      }
-      throw windowsProtectionRefusal();
-    }
-    throw error;
-  }
-}
-function readRecordTextChecked(path, maxBytes) {
-  const windows = platform() === "win32";
-  const before = windows ? lstatSync4(path, { bigint: true }) : lstatSync4(path);
-  assertPrivateRecord(before, maxBytes);
-  const descriptor = openSync4(
-    path,
-    constants6.O_RDONLY | (constants6.O_NOFOLLOW ?? 0)
-  );
-  try {
-    const opened = windows ? fstatSync4(descriptor, { bigint: true }) : fstatSync4(descriptor);
-    assertPrivateRecord(opened, maxBytes);
-    if (windows) {
-      try {
-        assertWindowsPrivateRead(path, "file", before, opened);
-      } catch {
-        throw windowsProtectionRefusal();
-      }
-    }
-    if (before.dev !== opened.dev || before.ino !== opened.ino) {
-      throw new Error("Local state record changed while opening.");
-    }
-    const chunks = [];
-    let total = 0;
-    while (total <= maxBytes) {
-      const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, maxBytes + 1 - total));
-      const read2 = readSync2(descriptor, chunk, 0, chunk.length, null);
-      if (read2 === 0) break;
-      chunks.push(chunk.subarray(0, read2));
-      total += read2;
-    }
-    if (total > maxBytes) {
-      throw new Error("Local state record exceeds its size limit.");
-    }
-    return Buffer.concat(chunks, total).toString("utf8");
-  } finally {
-    closeSync4(descriptor);
-  }
-}
-var GUIDANCE = {
-  remembrance_followup: {
-    retrieved: {
-      first_hand: "Nothing was sent. Call submit_remembrance with exactly this payload, unchanged, to complete the pending action.",
-      second_hand: "Nothing was sent. A subagent earned this action and left it unpaid when it exited: submit it unchanged with submit_remembrance only if it is reusable, otherwise decline it with decline_pending_action.",
-      subagent_identity_unavailable: "Nothing was sent. The host did not say whether you or a subagent earned this action: submit it unchanged with submit_remembrance only if it is reusable, otherwise decline it with decline_pending_action.",
-      pre_agent_keying: "Nothing was sent. An earlier client recorded this action for the whole session, so a subagent may have earned it: submit it unchanged with submit_remembrance only if it is reusable, otherwise decline it with decline_pending_action."
-    },
-    envelope_invalid: "The retained payload is malformed and is not returned. Submit it only if you still hold it verbatim, otherwise decline the action.",
-    unavailable: "The payload is retained, encrypted, but the local private-learning key cannot be read now. Retry after it is available (for example once the login keychain is unlocked); otherwise submit it only if you still hold it verbatim, or decline the action.",
-    refused: "The retained payload does not match its recorded digest and is not returned. Submit it only if you still hold it verbatim, otherwise decline the action.",
-    not_retained: "This action's payload was never kept on this machine. Submit it only if you still hold it verbatim, otherwise decline the action."
-  },
-  capture_next_action: {
-    retrieved: {
-      first_hand: "Nothing was recorded or applied. Call record_preference with exactly these arguments, unchanged, to complete the pending action.",
-      second_hand: "Nothing was recorded or applied. A subagent captured this preference and left it unrecorded when it exited: call record_preference with exactly these arguments only if the user stated this preference, otherwise decline it with decline_pending_action.",
-      subagent_identity_unavailable: "Nothing was recorded or applied. The host did not say whether you or a subagent captured this preference: call record_preference with exactly these arguments only if the user stated this preference, otherwise decline it with decline_pending_action.",
-      pre_agent_keying: "Nothing was recorded or applied. An earlier client recorded this action for the whole session, so a subagent may have captured it: call record_preference with exactly these arguments only if the user stated this preference, otherwise decline it with decline_pending_action."
-    },
-    envelope_invalid: "The retained arguments are malformed and are not returned. Call record_preference only with arguments you still hold verbatim, otherwise decline the action.",
-    unavailable: "The arguments are retained, encrypted, but the local private-learning key cannot be read now. Retry after it is available (for example once the login keychain is unlocked); otherwise call record_preference only with arguments you still hold verbatim, or decline the action.",
-    refused: "The retained arguments do not match their recorded digest and are not returned. Call record_preference only with arguments you still hold verbatim, otherwise decline the action.",
-    not_retained: "This action's arguments were never kept on this machine. Call record_preference only with arguments you still hold verbatim, otherwise decline the action."
-  }
-};
-function recordProvenance(record4, transferred) {
-  if (transferred) return "second_hand";
-  if (record4.subagent_identity === "unavailable") {
-    return "subagent_identity_unavailable";
-  }
-  return record4.agent_keyed === true ? "first_hand" : "pre_agent_keying";
-}
-function withoutPayload(status, input, extra) {
-  return {
-    status,
-    action_id: input.action_id,
-    ledger: input.ledger,
-    ...extra,
-    submitted: false,
-    local_only: true
-  };
-}
-async function readPendingActionPayload(input, env, { readKey }) {
-  const request2 = {
-    action_id: String(input?.action_id ?? ""),
-    ledger: String(input?.ledger ?? "")
-  };
-  const notFound = withoutPayload("not_found", request2, {
-    guidance: "No pending action with this action_id is retained in this ledger. It may be closed, owned by another session or agent, or never recorded; do not guess its payload."
-  });
-  if (!HEX16.test(request2.action_id) || !HEX16.test(request2.ledger)) {
-    return notFound;
-  }
-  let record4 = null;
-  const retainedUsable = retainedRootsUsable(env);
-  let protectionUnverified = platform() === "win32" && !retainedUsable;
-  for (const directory of [
-    ...retainedUsable ? [join5(retainedLedgerRoot(env), `${request2.ledger}.obligations`)] : [],
-    join5(usageDirectory(env), `${request2.ledger}.obligations`)
-  ]) {
-    try {
-      assertPrivateDirectory(directory);
-      const windowsReadNames = readdirSync(directory).sort().slice(0, LEDGER_ENTRY_LIMIT);
-      withWindowsPrivateDirectoryReadOperation(directory, windowsReadNames, () => {
-        for (const name of windowsReadNames) {
-          if (!name.startsWith(request2.action_id) || !/^[a-f0-9]{32}\.json$/u.test(name)) {
-            continue;
-          }
-          try {
-            const candidate = readRecord(join5(directory, name));
-            const idHash = createHash2("sha256").update(String(candidate?.id), "utf8").digest("hex");
-            if (candidate?.version === OBLIGATION_VERSION && RETAINED_KINDS.has(candidate.kind) && (candidate.kind !== "capture_next_action" || candidate.action_tool === "record_preference") && `${idHash.slice(0, 32)}.json` === name && Number.isFinite(Date.parse(String(candidate?.created_at ?? "")))) {
-              record4 = candidate;
-              break;
-            }
-          } catch (error) {
-            if (error?.localProtectionUnverified) protectionUnverified = true;
-          }
-        }
-      });
-    } catch (error) {
-      if (error?.localProtectionUnverified) protectionUnverified = true;
-    }
-    if (record4) break;
-  }
-  if (!record4) {
-    if (protectionUnverified) return withoutPayload("unavailable", request2, {
-      reason: "local_protection_unverified",
-      guidance: "Windows protection for retained local state could not be verified. The retained bytes are preserved. Inspect only the selected ledger/file and immediate parent numeric ownership and ACL metadata. Restore original protection only under safe scoped authority; restoring folder permissions may affect existing children and requires owner review before broader OS repair. Do not rotate keys, delete retained data, or treat repeated inspection as recovery. Retry get_pending_action_payload after authorized restoration."
-    });
-    return notFound;
-  }
-  const preference = record4.kind === "capture_next_action";
-  const guidance = GUIDANCE[record4.kind];
-  const transferred = record4.transferred_from && typeof record4.transferred_from === "object" ? {
-    agent_id: String(record4.transferred_from.agent_id ?? ""),
-    transcript_path: typeof record4.transferred_from.transcript_path === "string" ? record4.transferred_from.transcript_path : null
-  } : null;
-  const described = {
-    kind: record4.kind,
-    ...preference ? { action_tool: "record_preference" } : {
-      query_id: typeof record4.query_id === "string" ? record4.query_id : null,
-      result_id: typeof record4.result_id === "string" ? record4.result_id : null
-    },
-    provenance: recordProvenance(record4, transferred),
-    transferred_from: transferred,
-    payload_digest: record4.payload_digest
-  };
-  let payload = null;
-  if (record4.local_resupply_envelope) {
-    const envelope2 = normalizeResupplyEnvelope(record4.local_resupply_envelope);
-    if (!envelope2) {
-      return withoutPayload("refused", request2, {
-        ...described,
-        reason: "envelope_invalid",
-        guidance: guidance.envelope_invalid
-      });
-    }
-    let key2;
-    try {
-      key2 = await readKey(envelope2.key_source);
-    } catch (error) {
-      return withoutPayload("unavailable", request2, {
-        ...described,
-        reason: localKeyReason(error),
-        // The outbox's own content-free recovery, when the reader gives one.
-        ...typeof error?.diagnostic === "function" ? { diagnostic: error.diagnostic() } : {},
-        guidance: guidance.unavailable
-      });
-    }
-    try {
-      payload = openResupplyEnvelope(
-        { ...record4, local_resupply_envelope: envelope2 },
-        key2
-      );
-    } catch (error) {
-      return withoutPayload("refused", request2, {
-        ...described,
-        reason: error?.code ?? "decryption_failed",
-        guidance: guidance.refused
-      });
-    }
-  } else if (!preference && record4.local_resupply_payload && typeof record4.local_resupply_payload === "object" && !Array.isArray(record4.local_resupply_payload)) {
-    if (resupplyPayloadDigest(record4.local_resupply_payload) !== record4.payload_digest || record4.id !== `remembrance_followup:${record4.payload_digest}`) {
-      return withoutPayload("refused", request2, {
-        ...described,
-        reason: "digest_mismatch",
-        guidance: guidance.refused
-      });
-    }
-    payload = record4.local_resupply_payload;
-  } else {
-    return withoutPayload("not_retained", request2, {
-      ...described,
-      reason: record4.local_resupply_payload_omitted === "too_large" || record4.local_resupply_payload_omitted === "key_unavailable" ? record4.local_resupply_payload_omitted : "not_retained",
-      guidance: guidance.not_retained
-    });
-  }
-  return {
-    status: "retrieved",
-    action_id: request2.action_id,
-    ledger: request2.ledger,
-    ...described,
-    payload_bytes: Buffer.byteLength(JSON.stringify(payload), "utf8"),
-    [preference ? "arguments" : "payload"]: payload,
-    submitted: false,
-    local_only: true,
-    guidance: guidance.retrieved[described.provenance]
-  };
-}
-function localKeyReason(error) {
-  const code = String(error?.reasonCode ?? error?.code ?? "");
-  if (code.endsWith("key_missing")) return "local_key_missing";
-  if (code.endsWith("key_invalid")) return "local_key_invalid";
-  return "local_key_unavailable";
-}
-var INVENTORY_LIMITS = Object.freeze({
-  ledgers: 4096,
-  files: 8192
-});
-var LANE_FILE_MAX_BYTES = 64 * 1024 * 1024;
-var LEDGER_DIRECTORY = /^[a-f0-9]{16}\.obligations$/u;
-var RECORD_FILE = /^[a-f0-9]{32}\.json$/u;
-var OVERFLOW_FILE = /^[a-f0-9]{16}\.obligations-overflow\.json$/u;
-var LANE_ENVELOPE_KINDS = /* @__PURE__ */ new Map([
-  ["private-lesson-outbox-envelope-v1", "private_lesson"],
-  ["private-skill-outbox-envelope-v1", "private_skill"],
-  ["private-skill-outbox-envelope-v2", "private_skill"]
-]);
-var LANE_KEY_FREE_VERSIONS = /* @__PURE__ */ new Set([
-  "private-lesson-outbox-submitted-v1",
-  "private-lesson-outbox-deletion-v1",
-  "private-lesson-policy-floor-v1",
-  "private-lesson-policy-floor-v2",
-  "private-skill-outbox-submitted-v1",
-  "private-skill-outbox-deletion-v1",
-  "private-skill-destination-audiences-v1",
-  "private-outbox-capacity-v1",
-  "private-outbox-lock-v2",
-  // Lock records that earlier clients could leave behind.
-  "private-outbox-lock-v1",
-  "private-lesson-outbox-lock-v1"
-]);
-var LIVE_LANE_LOCK_FILES = /* @__PURE__ */ new Set([
-  ".outbox.lock",
-  ".private-skill-outbox.lock"
-]);
-function inventoryRetainedKeyConsumers(env, { limits = INVENTORY_LIMITS, lanes, homeDirectory = homedir2() } = {}) {
-  const kinds = {
-    private_lesson: 0,
-    private_skill: 0,
-    remembrance_followup: 0,
-    capture_next_action: 0
-  };
-  const sources = { os_keychain: 0, mode_0600_file: 0 };
-  const unretained = { count: 0, kinds: /* @__PURE__ */ new Set() };
-  const causes = {
-    bounded: { count: 0, areas: /* @__PURE__ */ new Set() },
-    unreadable: { count: 0, areas: /* @__PURE__ */ new Set() },
-    unclassified: { count: 0, areas: /* @__PURE__ */ new Set() },
-    unlisted: { count: 0, areas: /* @__PURE__ */ new Set() }
-  };
-  let unclassified = 0;
-  let unlisted = 0;
-  let directories = 0;
-  let files = 0;
-  const lifecycle = join5(
-    stateRoot(env, homeDirectory),
-    "remembrance",
-    "private-learning-lifecycle"
-  );
-  const missing3 = (error) => error?.code === "ENOENT";
-  const left = (area, cause) => {
-    const entry = causes[cause];
-    entry.count += 1;
-    entry.areas.add(area);
-  };
-  const leftFile = (area, cause) => {
-    left(area, cause);
-    unclassified += 1;
-  };
-  const leftDirectory = (area, cause) => {
-    left(area, cause);
-    unlisted += 1;
-  };
-  const fileCause = (error, name) => error?.localProtectionUnverified && error.access ? "unreadable" : error?.code === UNSAFE_RECORD && !(error.access && RECORD_FILE.test(name)) || error instanceof SyntaxError ? "unclassified" : "unreadable";
-  const consumer = (kind, source) => {
-    if (!(kind in kinds) || !(source in sources)) return false;
-    kinds[kind] += 1;
-    sources[source] += 1;
-    return true;
-  };
-  const readFile3 = (area, path, maxBytes) => {
-    if (files >= limits.files) {
-      leftFile(area, "bounded");
-      return null;
-    }
-    files += 1;
-    return readRecordText(path, maxBytes);
-  };
-  const listDirectory = (path, defaultHookLedgers = false) => {
-    assertPrivateDirectory(path, defaultHookLedgers);
-    return readdirSync(path, { withFileTypes: true });
-  };
-  const ledgerRecord = (area, directory, name) => {
-    let record4;
-    try {
-      const text = readFile3(area, join5(directory, name), OBLIGATION_MAX_BYTES);
-      if (text === null) return;
-      record4 = JSON.parse(text);
-    } catch (error) {
-      if (!missing3(error)) leftFile(area, fileCause(error, name));
-      return;
-    }
-    if (!record4 || typeof record4 !== "object" || Array.isArray(record4) || record4.version !== OBLIGATION_VERSION) {
-      leftFile(area, "unclassified");
-      return;
-    }
-    if (record4.local_resupply_payload_omitted === "too_large") {
-      unretained.count += 1;
-      unretained.kinds.add(String(record4.kind));
-    }
-    if (record4.local_resupply_envelope == null) return;
-    const envelope2 = normalizeResupplyEnvelope(record4.local_resupply_envelope);
-    if (!envelope2 || !RETAINED_KINDS.has(record4.kind) || !consumer(record4.kind, envelope2.key_source)) {
-      leftFile(area, "unclassified");
-    }
-  };
-  const recordDirectory = (area, path, root) => {
-    let entries;
-    try {
-      entries = listDirectory(path);
-    } catch (error) {
-      if (!(root && missing3(error))) leftDirectory(area, "unlisted");
-      return;
-    }
-    withWindowsPrivateDirectoryReadOperation(path, platform() === "win32" ? entries.map((entry) => entry.name) : [], () => {
-      for (const entry of entries) {
-        if (RECORD_FILE.test(entry.name)) {
-          ledgerRecord(area, path, entry.name);
-        }
-      }
-    });
-  };
-  const ledgerRoot = (area, root, defaultHookLedgers = false) => {
-    let entries;
-    try {
-      entries = listDirectory(root, defaultHookLedgers);
-    } catch (error) {
-      if (!missing3(error)) leftDirectory(area, "unlisted");
-      return;
-    }
-    const ledgers = entries.filter((entry) => LEDGER_DIRECTORY.test(entry.name)).map((entry) => entry.name).sort();
-    withWindowsPrivateDirectoryReadOperation(root, platform() === "win32" ? entries.map((entry) => entry.name) : [], () => {
-      for (const name of ledgers) {
-        if (directories >= limits.ledgers) {
-          leftDirectory(area, "bounded");
-          continue;
-        }
-        directories += 1;
-        recordDirectory(area, join5(root, name), false);
-      }
-      let counts = 0;
-      for (const entry of entries) {
-        if (!OVERFLOW_FILE.test(entry.name) || counts >= limits.ledgers) continue;
-        counts += 1;
-        try {
-          const value = JSON.parse(
-            readRecordText(join5(root, entry.name), 4096)
-          );
-          if (Number.isSafeInteger(value?.count) && value.count > 0) {
-            unretained.count += value.count;
-            for (const kind of Array.isArray(value.kinds) ? value.kinds : []) {
-              unretained.kinds.add(String(kind));
-            }
-          }
-        } catch {
-        }
-      }
-    });
-  };
-  const lane = (area, path, root) => {
-    let entries;
-    try {
-      if (!root) {
-        if (directories >= limits.ledgers) {
-          leftDirectory(area, "bounded");
-          return;
-        }
-        directories += 1;
-      }
-      entries = listDirectory(path);
-    } catch (error) {
-      if (!(root && missing3(error))) leftDirectory(area, "unlisted");
-      return;
-    }
-    withWindowsPrivateDirectoryReadOperation(path, platform() === "win32" ? entries.map((entry) => entry.name) : [], () => {
-      for (const entry of entries) {
-        const file = join5(path, entry.name);
-        if (entry.isDirectory()) {
-          lane(area, file, false);
-          continue;
-        }
-        const liveLock = root && LIVE_LANE_LOCK_FILES.has(entry.name);
-        let value;
-        try {
-          const text = readFile3(area, file, LANE_FILE_MAX_BYTES);
-          if (text === null) continue;
-          if (liveLock && text === "") continue;
-          value = JSON.parse(text);
-        } catch (error) {
-          if (!(liveLock && missing3(error))) {
-            leftFile(area, fileCause(error, entry.name));
-          }
-          continue;
-        }
-        const kind = value && typeof value === "object" && !Array.isArray(value) ? LANE_ENVELOPE_KINDS.get(String(value.version)) : void 0;
-        if (kind && value.encryption && typeof value.encryption === "object" && value.encryption.algorithm === "aes-256-gcm") {
-          if (!consumer(kind, value.encryption.key_source)) {
-            leftFile(area, "unclassified");
-          }
-        } else if (!value || typeof value !== "object" || Array.isArray(value) || !LANE_KEY_FREE_VERSIONS.has(String(value.version)) || Object.hasOwn(value, "encryption")) {
-          leftFile(area, "unclassified");
-        }
-      }
-    });
-  };
-  const outboxLanes = lanes ?? [
-    join5(stateRoot(env, homeDirectory), "remembrance", "private-lessons"),
-    join5(stateRoot(env, homeDirectory), "remembrance", "private-skills")
-  ];
-  for (const path of outboxLanes) {
-    lane(
-      String(path).endsWith("private-skills") ? "private_skill_outbox" : "private_lesson_outbox",
-      path,
-      true
-    );
-  }
-  ledgerRoot("hook_ledgers", usageDirectory(env), !env?.REMEMBRANCE_USAGE_DIR);
-  let lifecycleUsable = true;
-  try {
-    assertPrivateDirectory(lifecycle);
-  } catch (error) {
-    lifecycleUsable = missing3(error);
-    if (!lifecycleUsable) {
-      leftDirectory("private_learning_lifecycle", "unlisted");
-    }
-  }
-  if (lifecycleUsable) {
-    recordDirectory("private_obligations", join5(lifecycle, "obligations"), true);
-    ledgerRoot("retained_ledgers", join5(lifecycle, "retained"));
-  }
-  const total = Object.values(kinds).reduce((sum, count) => sum + count, 0);
-  const sorted = (values) => [...values].sort();
-  return {
-    consumers: { total, kinds, sources },
-    incomplete: unclassified > 0 || unlisted > 0,
-    reasons: {
-      unclassified,
-      unlisted,
-      areas: sorted(
-        new Set(Object.values(causes).flatMap((cause) => [...cause.areas]))
-      ),
-      causes: Object.fromEntries(
-        Object.entries(causes).map(([cause, value]) => [
-          cause,
-          { count: value.count, areas: sorted(value.areas) }
-        ])
-      )
-    },
-    unretained: { count: unretained.count, kinds: sorted(unretained.kinds) }
-  };
-}
-var HOLD_CAUSES = ["bounded", "unreadable", "unclassified", "unlisted"];
-var HOLD_AREAS = {
-  private_lesson_outbox: "~/.local/state/remembrance/private-lessons",
-  private_skill_outbox: "~/.local/state/remembrance/private-skills",
-  private_learning_lifecycle: "~/.local/state/remembrance/private-learning-lifecycle",
-  private_obligations: "~/.local/state/remembrance/private-learning-lifecycle/obligations",
-  retained_ledgers: "~/.local/state/remembrance/private-learning-lifecycle/retained",
-  hook_ledgers: "the temporary usage directory"
-};
-var HOLD_CODE = new RegExp(
-  `^(?:consumers|(?:${HOLD_CAUSES.join("|")}):(?:${Object.keys(HOLD_AREAS).join("|")}))$`,
-  "u"
-);
-var RESTORE_ORIGINAL_KEY = "Restore the original key: the login Keychain item or the 0600 key file private-lesson-outbox.key in the Remembrance config directory. A new key cannot read retained items, so none is made.";
-function retainedKeyHoldCodes(inventory) {
-  if (inventory.consumers.total > 0) return ["consumers"];
-  return HOLD_CAUSES.flatMap(
-    (cause) => (inventory.reasons.causes?.[cause]?.areas ?? []).map(
-      (area) => `${cause}:${area}`
-    )
-  ).filter((code) => HOLD_CODE.test(code));
-}
-function normalizeRetainedKeyHoldCodes(value) {
-  if (!Array.isArray(value)) return null;
-  const codes = [
-    ...new Set(
-      value.filter((code) => typeof code === "string" && HOLD_CODE.test(code))
-    )
-  ].slice(0, HOLD_CAUSES.length * Object.keys(HOLD_AREAS).length + 1);
-  return codes.length ? codes : null;
-}
-var thousands = (value) => String(value).replace(/\B(?=(\d{3})+(?!\d))/gu, ",");
-function retainedKeyHoldRemediation(codes) {
-  const held = normalizeRetainedKeyHoldCodes(codes) ?? [];
-  if (held.includes("consumers")) return RESTORE_ORIGINAL_KEY;
-  const named = /* @__PURE__ */ new Set();
-  const where = (cause) => {
-    const areas = held.filter((code) => code.startsWith(`${cause}:`)).map((code) => code.slice(cause.length + 1));
-    for (const area of areas) named.add(area);
-    const directories = areas.map((area) => HOLD_AREAS[area]);
-    return directories.length > 1 ? `${directories.slice(0, -1).join(", ")} and ${directories.at(-1)}` : directories[0] ?? "";
-  };
-  const sentences = [];
-  const bounded2 = where("bounded");
-  if (bounded2) {
-    sentences.push(
-      `The inventory reached its bound (${thousands(INVENTORY_LIMITS.files)} files, ${thousands(INVENTORY_LIMITS.ledgers)} ledger directories) before it had read everything in ${bounded2}. Complete or decline the pending actions Remembrance lists in the sessions that keep them (decline_pending_action declines one), which removes their records and, once a ledger is empty, its directory, then retry; a record without a payload also leaves 7 days after it was made, when its session's hooks next run, and empty directories named <16 hex>.obligations that an earlier build left there can be removed by hand.`
-    );
-  }
-  const unreadable2 = where("unreadable");
-  if (unreadable2) {
-    sentences.push(
-      platform() === "win32" ? `Files in ${unreadable2} could not be read safely. Preserve retained data and keys. Inspect only numeric ownership/ACL metadata for the affected file and immediate parent; restore original protection under scoped authority. Broader folder repair may affect existing children and requires owner review. Retry after authorized restoration.` : `Files in ${unreadable2} could not be read: make them user-owned 0600 files again, or move aside those Remembrance did not write, then retry.`
-    );
-  }
-  const unclassified = where("unclassified");
-  if (unclassified) {
-    sentences.push(
-      platform() === "win32" ? `Items in ${unclassified} could not be classified as safe Remembrance records. Preserve retained data and keys; inspect only item type, size, and numeric ownership/ACL metadata for the item and immediate parent. Establish provenance under scoped owner review before restoring or relocating anything; do not rotate keys or treat unknown records as disposable.` : `Move aside files in ${unclassified} that Remembrance did not write (for example .DS_Store), and make a file Remembrance wrote whose owner or mode changed a user-owned 0600 file again instead of moving it aside, then retry.`
-    );
-  }
-  const unlisted = where("unlisted");
-  if (unlisted) {
-    sentences.push(
-      platform() === "win32" ? `A directory at or in ${unlisted} could not be listed safely. Preserve its records; inspect only numeric ownership/ACL metadata for the directory and immediate parent. Restoring folder permissions may affect existing children: obtain scoped owner review before broader OS repair, then retry after authorized restoration.` : `A directory at or in ${unlisted} could not be listed safely (a symlink, another user's, or writable by others): move aside what Remembrance did not create and keep the rest user-owned with mode 0700, then retry.`
-    );
-  }
-  if ([...named].some((area) => area !== "hook_ledgers")) {
-    sentences.push("(~/.local/state is $XDG_STATE_HOME when that is set.)");
-  }
-  if (named.has("hook_ledgers")) {
-    sentences.push(
-      "(The temporary usage directory is $REMEMBRANCE_USAGE_DIR, or remembrance-usage-uid-<uid> in the system temporary directory.)"
-    );
-  }
-  return [
-    "The retained-item inventory could not account for everything, and an item it missed may need an earlier key.",
-    ...sentences
-  ].join(" ");
-}
+import { constants as constants8, existsSync as existsSync3 } from "node:fs";
+import { homedir as homedir5 } from "node:os";
+import { basename, dirname as dirname7, join as join9 } from "node:path";
 
 // src/private-lesson-keychain.ts
-import { randomBytes as randomBytes4 } from "node:crypto";
+import { randomBytes as randomBytes6 } from "node:crypto";
 import { execFileSync as execFileSync2 } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync as existsSync2 } from "node:fs";
 var KEYCHAIN_SERVICE = "dev.remembrance.private-lessons";
 var ENCODED_KEY = /^[A-Za-z0-9_-]{43}$/u;
 var defaultDependencies = {
   platform: process.platform,
-  securityExists: existsSync("/usr/bin/security"),
+  securityExists: existsSync2("/usr/bin/security"),
   execFile: execFileSync2,
   randomKey: null,
   uid: typeof process.getuid === "function" ? process.getuid() : null
@@ -31575,7 +32783,7 @@ function resolvePrivateLessonKeychainKey(env, dependencies = defaultDependencies
   if (!keychainEnabled(env, dependencies)) return null;
   const existing = readPrivateLessonKeychainKey(env, dependencies);
   if (existing) return existing;
-  const encoded = dependencies.randomKey ?? randomBytes4(32).toString("base64url");
+  const encoded = dependencies.randomKey ?? randomBytes6(32).toString("base64url");
   if (!ENCODED_KEY.test(encoded)) return null;
   try {
     dependencies.execFile("/usr/bin/security", ["-i"], {
@@ -31605,11 +32813,25 @@ function keychainItemConfirmedMissing(error) {
   return error.status === 44;
 }
 
+// src/private-outbox-recovery.ts
+import { lstat as lstat3 } from "node:fs/promises";
+import { join as join8 } from "node:path";
+var PRIVATE_LEARNING_RECOVERY_REMEDIATION = "A stored file under this id cannot be used, but a good copy of the draft may still exist. Do not delete the draft to clear this notice: deletion removes every stored file under this id, including a good copy. If the draft itself cannot be read, update the client, or make the file private to its owner (mode 0600) if it is a regular file of this user and not a link or a folder, then inspect again. Tell the user, and delete the draft only when the user asks for it.";
+var PRIVATE_LEARNING_DELETION_GUIDANCE = "Inspect content-free state with inspect_private_learning_outbox. Do not delete a draft to clear a warning. Delete one only when the user asks for it: deletion removes every stored file of that draft, including a good copy.";
+var DISPLACED_LOCK_NAME = /^(?:pld_recovery_[a-f0-9]{24}\.outbox|psd_recovery_[a-f0-9]{24}\.private-skill-outbox)\.malformed\.retained$/u;
+var INTERRUPTED_WRITE_NAME = /^p[ls]d_[A-Za-z0-9_-]{8,96}(?:\.submitted|\.deleted)?\.invalid\.[a-f0-9]{16}\.retained$/u;
+async function isEmptyLeftover(folder, name, kind) {
+  const expected = kind === "lock" ? DISPLACED_LOCK_NAME : INTERRUPTED_WRITE_NAME;
+  if (!expected.test(name)) return false;
+  const metadata2 = await lstat3(join8(folder, name)).catch(() => null);
+  return metadata2 !== null && metadata2.isFile() && metadata2.size === 0;
+}
+
 // src/capture-learning-diagnostics.ts
-import { AsyncLocalStorage as AsyncLocalStorage3 } from "node:async_hooks";
-import { randomBytes as randomBytes5 } from "node:crypto";
-var contexts = new AsyncLocalStorage3();
-var failures = /* @__PURE__ */ new WeakMap();
+import { AsyncLocalStorage as AsyncLocalStorage4 } from "node:async_hooks";
+import { randomBytes as randomBytes7 } from "node:crypto";
+var contexts = new AsyncLocalStorage4();
+var failures2 = /* @__PURE__ */ new WeakMap();
 var CaptureLearningReplayError = class extends Error {
   constructor(code) {
     super(
@@ -31623,8 +32845,8 @@ var CaptureLearningReplayError = class extends Error {
 async function withCaptureLearningDiagnostics(operation) {
   if (contexts.getStore()) return operation();
   const context = {
-    capture_id: `cap_${randomBytes5(16).toString("hex")}`,
-    correlation_id: `capcorr_${randomBytes5(16).toString("hex")}`,
+    capture_id: `cap_${randomBytes7(16).toString("hex")}`,
+    correlation_id: `capcorr_${randomBytes7(16).toString("hex")}`,
     failure_stage: "validation",
     persistence_outcome: "not_persisted"
   };
@@ -31633,7 +32855,7 @@ async function withCaptureLearningDiagnostics(operation) {
       return await operation();
     } catch (error) {
       const failure2 = error !== null && (typeof error === "object" || typeof error === "function") ? error : new Error("Private learning capture failed.");
-      failures.set(failure2, {
+      failures2.set(failure2, {
         ...diagnostic(context),
         ...preparationConstraintDiagnostic(context, error),
         ...error instanceof CaptureLearningReplayError ? {
@@ -31646,7 +32868,7 @@ async function withCaptureLearningDiagnostics(operation) {
   });
 }
 function captureLearningDiagnostic(error) {
-  return error !== null && (typeof error === "object" || typeof error === "function") ? failures.get(error) : void 0;
+  return error !== null && (typeof error === "object" || typeof error === "function") ? failures2.get(error) : void 0;
 }
 function captureLearningCurrentDiagnostic() {
   const context = contexts.getStore();
@@ -31881,11 +33103,11 @@ async function queuePreparedPrivateLesson(prepared, policy, options = {}) {
       )).length > 0) {
         throw new CaptureLearningReplayError("capture_reconciliation_required");
       }
-      if (existsSync2(tombstonePath(outbox.directory, draftId))) {
+      if (existsSync3(tombstonePath(outbox.directory, draftId))) {
         throw new CaptureLearningReplayError("capture_id_deleted");
       }
       await assertNotReplacedUnlocked(outbox.directory, draftId);
-      const completion = existsSync2(
+      const completion = existsSync3(
         submittedRecordPath(outbox.directory, draftId)
       ) ? await readPrivateLessonSubmittedRecord(draftId, {
         ...options,
@@ -31896,7 +33118,7 @@ async function queuePreparedPrivateLesson(prepared, policy, options = {}) {
         markCaptureLearningPersisted(draftId);
         throw new CaptureLearningReplayError("capture_id_already_submitted");
       }
-      if (existsSync2(draftPath(outbox.directory, draftId))) {
+      if (existsSync3(draftPath(outbox.directory, draftId))) {
         const existing = await readPrivateLessonDraft(draftId, {
           ...options,
           encryption: outbox.encryption,
@@ -31961,23 +33183,28 @@ function newPrivateLessonDraft(prepared, draftId, policy, destination, now, stab
   };
 }
 var PRIVATE_LESSON_REPLACEMENT_MAX_ATTEMPTS = 3;
+var KEEP_HELD_DRAFT = "Keep the held draft and tell the user, who decides about it. Do not submit or retry a wrong lesson.";
 var PRIVATE_LESSON_REPLACEMENT_REFUSALS = {
   unknown: "No retained private lesson draft has this draft_id, so nothing can be replaced. Capture the lesson without replacement_of.",
   deleted: "This private lesson draft was deleted, so nothing can be replaced. Capture the lesson without replacement_of.",
   submitted: "This private lesson draft was already sent, so a replacement would be a second lesson. Capture without replacement_of only for a new lesson.",
   replaced: "This held private lesson draft was already replaced.",
-  not_held: "Only a draft the local safety check holds can be replaced, and this one is not held. Follow its own next_action instead.",
+  not_held: "This draft cannot be replaced: only an original draft that the local safety check currently holds for a named reason can.",
   destination_changed: "This held private lesson draft was captured for another API base or organization credential than this session uses, and a version written here must not go there. Capture the lesson without replacement_of; the held draft stays as it is.",
-  releasable: "The current safety check would send this held draft as it is, so it is not replaced: the user chooses whether to deliver, keep or delete it.",
-  replacement_pending: "A replacement of this held draft is already retained. Submit it with its next_action, or delete it with delete_private_lesson_candidate and confirm=true before capturing another.",
-  attempts_exhausted: `This held private lesson draft has used all ${PRIVATE_LESSON_REPLACEMENT_MAX_ATTEMPTS} replacement attempts. Keep it, or delete it with delete_private_lesson_candidate and confirm=true once the user confirms.`,
-  replacement_deleted: "This exact replacement was deleted. Capture a different version, or keep or delete the held draft.",
+  releasable: `The current safety check would send this held draft as it is, so it is not replaced. ${KEEP_HELD_DRAFT}`,
+  replacement_pending: "A replacement of this held draft is already retained, and it takes one at a time. The held draft stays as it is.",
+  attempts_exhausted: `This held private lesson draft has used all ${PRIVATE_LESSON_REPLACEMENT_MAX_ATTEMPTS} replacement attempts. ${KEEP_HELD_DRAFT}`,
+  replacement_deleted: `This exact replacement was deleted. Capture a different version only while attempts_remaining is above 0. ${KEEP_HELD_DRAFT}`,
   replacement_held: "The local safety check holds this replacement too, so it was not stored. Write a version without what the findings name."
 };
+function retainedPrivateLessonGuidance(draft) {
+  return `If the lesson of ${draft} is wrong, do not submit or retry it, not even when a later reminder names it. Capture the corrected lesson as a new one, without replacement_of and without an earlier capture_id. Then tell the user that the wrong draft is still on this machine and that a later session may send it while it is kept. Deleting does not take back a submission that was already started. Ask whether to delete it, then stop and wait for the answer. The request to correct or replace the lesson is not that answer. Call delete_private_lesson_candidate for ${draft}, with confirm=true, only after the user says yes to this question in a new message. If no user can answer, keep it and say this in your final message. If the lesson of ${draft} is right, inspect it and follow its own next_action. In this call:`;
+}
 var PrivateLessonReplacementRefusedError = class extends Error {
   constructor(draftId, reason, attemptsRemaining, replacementDraftId) {
+    const guidance = reason === "not_held" ? ` ${retainedPrivateLessonGuidance("this draft")}` : reason === "replacement_pending" ? ` ${retainedPrivateLessonGuidance(`replacement ${replacementDraftId}`)}` : "";
     super(
-      `${PRIVATE_LESSON_REPLACEMENT_REFUSALS[reason]} Nothing was stored or sent.`
+      `${PRIVATE_LESSON_REPLACEMENT_REFUSALS[reason]}${guidance} Nothing was stored or sent.`
     );
     this.draftId = draftId;
     this.reason = reason;
@@ -32015,7 +33242,7 @@ async function queuePrivateLessonReplacement(replacementOf, prepared, options = 
       replacementDraftId
     );
     await reconcileSubmittedRecordsUnlocked(directory, now);
-    if (existsSync2(tombstonePath(directory, replacementOf))) {
+    if (existsSync3(tombstonePath(directory, replacementOf))) {
       throw refuse4("deleted");
     }
     let original;
@@ -32035,7 +33262,7 @@ async function queuePrivateLessonReplacement(replacementOf, prepared, options = 
         }
         if (error.reason === "unknown") throw refuse4("unknown");
       }
-      if (existsSync2(submittedRecordPath(directory, replacementOf))) {
+      if (existsSync3(submittedRecordPath(directory, replacementOf))) {
         throw refuse4("submitted");
       }
       throw error;
@@ -32062,7 +33289,7 @@ async function queuePrivateLessonReplacement(replacementOf, prepared, options = 
       throw refuse4("destination_changed", attempts.length);
     }
     const pending = attempts.map((attempt) => privateLessonReplacementDraftId(replacementOf, attempt)).find(
-      (candidate) => candidate !== draftId && existsSync2(draftPath(directory, candidate))
+      (candidate) => candidate !== draftId && existsSync3(draftPath(directory, candidate))
     );
     if (pending) throw refuse4("replacement_pending", attempts.length, pending);
     if (!replay) {
@@ -32082,10 +33309,10 @@ async function queuePrivateLessonReplacement(replacementOf, prepared, options = 
     if (prepared.status === "held_safety") {
       throw refuse4("replacement_held", used);
     }
-    if (existsSync2(tombstonePath(directory, draftId))) {
+    if (existsSync3(tombstonePath(directory, draftId))) {
       throw refuse4("replacement_deleted", used, draftId);
     }
-    if (existsSync2(draftPath(directory, draftId))) {
+    if (existsSync3(draftPath(directory, draftId))) {
       const existing = await readPrivateLessonDraft(draftId, {
         ...read2,
         encryption: outbox.encryption
@@ -32120,7 +33347,7 @@ async function queuePrivateLessonReplacement(replacementOf, prepared, options = 
 }
 async function retireReplacedPrivateLessonUnlocked(directory, draftId, replacementDraftId, at) {
   const path = draftPath(directory, draftId);
-  if (existsSync2(tombstonePath(directory, draftId)) || existsSync2(submittedRecordPath(directory, draftId)) || !existsSync2(path)) {
+  if (existsSync3(tombstonePath(directory, draftId)) || existsSync3(submittedRecordPath(directory, draftId)) || !existsSync3(path)) {
     return;
   }
   try {
@@ -32157,7 +33384,7 @@ async function retireReplacedPrivateLessonUnlocked(directory, draftId, replaceme
 function acceptedPrivateLessonReplacement(directory, draft) {
   if (draft.state === "submitted") return void 0;
   return (draft.replacement_attempts ?? []).map((digest3) => privateLessonReplacementDraftId(draft.draft_id, digest3)).find(
-    (replacement) => existsSync2(submittedRecordPath(directory, replacement))
+    (replacement) => existsSync3(submittedRecordPath(directory, replacement))
   );
 }
 async function readPrivateLessonDraft(draftId, options = {}) {
@@ -32170,14 +33397,14 @@ async function readPrivateLessonDraft(draftId, options = {}) {
     );
     const unresolvedError = unresolved.get(draftId);
     if (unresolvedError) throw unresolvedError;
-    if (!existsSync2(draftPath(outbox.directory, draftId)) && (await privateLessonQuarantineEntriesForDraft(outbox.directory, draftId)).length > 0) {
+    if (!existsSync3(draftPath(outbox.directory, draftId)) && (await privateLessonQuarantineEntriesForDraft(outbox.directory, draftId)).length > 0) {
       throw new PrivateLessonDraftUnavailableError(draftId, "corrupt");
     }
-    if (existsSync2(tombstonePath(outbox.directory, draftId))) {
+    if (existsSync3(tombstonePath(outbox.directory, draftId))) {
       throw new PrivateLessonDraftUnavailableError(draftId, "deleted");
     }
     await assertNotReplacedUnlocked(outbox.directory, draftId);
-    if (existsSync2(submittedRecordPath(outbox.directory, draftId))) {
+    if (existsSync3(submittedRecordPath(outbox.directory, draftId))) {
       throw new Error("Private lesson draft was already submitted.");
     }
     let draft;
@@ -32223,19 +33450,19 @@ async function readPrivateLessonDraft(draftId, options = {}) {
 async function readPrivateLessonSubmittedRecord(draftId, options = {}) {
   assertDraftId(draftId);
   const directory = options.outboxDirectory ?? privateLessonOutboxDirectory(options.env, options.homeDirectory);
-  if (!existsSync2(directory)) return null;
-  assertPrivateLessonPathMetadata(await lstat3(directory), "directory");
+  if (!existsSync3(directory)) return null;
+  assertPrivateLessonPathMetadata(await lstat4(directory), "directory");
   return withPrivateLessonOutboxLock(directory, async () => {
     await reconcileSubmittedRecordsUnlocked(
       directory,
       options.now ?? /* @__PURE__ */ new Date()
     );
-    if (existsSync2(tombstonePath(directory, draftId))) {
+    if (existsSync3(tombstonePath(directory, draftId))) {
       throw new PrivateLessonDraftUnavailableError(draftId, "deleted");
     }
     await assertNotReplacedUnlocked(directory, draftId);
     const path = submittedRecordPath(directory, draftId);
-    if (!existsSync2(path)) return null;
+    if (!existsSync3(path)) return null;
     await assertRegularPrivateFile(
       path,
       PRIVATE_LESSON_SUBMITTED_RECORD_MAX_BYTES
@@ -32254,12 +33481,12 @@ async function readPrivateLessonSubmissionSource(draftId, options = {}) {
       outbox.directory,
       options.now ?? /* @__PURE__ */ new Date()
     );
-    if (existsSync2(tombstonePath(outbox.directory, draftId))) {
+    if (existsSync3(tombstonePath(outbox.directory, draftId))) {
       throw new PrivateLessonDraftUnavailableError(draftId, "deleted");
     }
     await assertNotReplacedUnlocked(outbox.directory, draftId);
     const completionPath = submittedRecordPath(outbox.directory, draftId);
-    if (existsSync2(completionPath)) {
+    if (existsSync3(completionPath)) {
       await assertRegularPrivateFile(
         completionPath,
         PRIVATE_LESSON_SUBMITTED_RECORD_MAX_BYTES
@@ -32383,7 +33610,7 @@ async function recoverOwnerAttestedLegacyPrivateLessonDestination(input, options
   const destination = parsePrivateLessonDestination(input.destination);
   const outbox = await readyOutbox(options, false);
   return withPrivateLessonOutboxLock(outbox.directory, async () => {
-    if (existsSync2(tombstonePath(outbox.directory, input.draft_id)) || existsSync2(submittedRecordPath(outbox.directory, input.draft_id))) {
+    if (existsSync3(tombstonePath(outbox.directory, input.draft_id)) || existsSync3(submittedRecordPath(outbox.directory, input.draft_id))) {
       throw new Error("Legacy recovery requires an unresolved retained draft.");
     }
     const path = draftPath(outbox.directory, input.draft_id);
@@ -32439,12 +33666,12 @@ async function completePrivateLessonSubmission(draftId, input, options = {}) {
       outbox.directory,
       options.now ?? /* @__PURE__ */ new Date()
     );
-    if (existsSync2(tombstonePath(outbox.directory, draftId))) {
+    if (existsSync3(tombstonePath(outbox.directory, draftId))) {
       throw new PrivateLessonDraftUnavailableError(draftId, "deleted");
     }
     await assertNotReplacedUnlocked(outbox.directory, draftId);
     const existingPath = submittedRecordPath(outbox.directory, draftId);
-    if (existsSync2(existingPath)) {
+    if (existsSync3(existingPath)) {
       let completion2;
       try {
         completion2 = parseSubmittedRecord(
@@ -32518,7 +33745,65 @@ async function completePrivateLessonSubmission(draftId, input, options = {}) {
     return completion;
   });
 }
-async function deletePrivateLessonDraft(draftId, confirmed, options = {}) {
+var PRIVATE_LESSON_DELETION_REFUSAL = 'Nothing was deleted. If the user wants a corrected lesson and it is not saved, or you are not sure that it is, keep this draft and tell the user. If the user asked only to correct or replace the lesson, ask whether to delete this draft and wait for the answer. Otherwise, if the user told you in their own message to delete it, call again with confirm=true and `correction`: the draft_id that the save of the corrected lesson returned, or "none" if the user wants no corrected lesson.';
+var PrivateLessonDeletionRefusedError = class extends Error {
+  constructor(draftId) {
+    super(PRIVATE_LESSON_DELETION_REFUSAL);
+    this.draftId = draftId;
+    this.name = "PrivateLessonDeletionRefusedError";
+  }
+  draftId;
+  diagnostic() {
+    return { code: "private_lesson_deletion_refused", draft_id: this.draftId };
+  }
+};
+async function hasNewerCorrection({ directory, encryption }, original, correction, now) {
+  async function readDraft(id2) {
+    const path = draftPath(directory, id2);
+    await assertRegularPrivateFile(path, PRIVATE_LESSON_DRAFT_MAX_BYTES);
+    const envelope2 = parseEnvelope(
+      await readBoundedFile(path, PRIVATE_LESSON_DRAFT_MAX_BYTES),
+      id2
+    );
+    return decryptDraft(envelope2, encryption, true);
+  }
+  async function readRecord2(id2) {
+    const path = submittedRecordPath(directory, id2);
+    await assertRegularPrivateFile(
+      path,
+      PRIVATE_LESSON_SUBMITTED_RECORD_MAX_BYTES
+    );
+    return parseSubmittedRecord(
+      await readBoundedFile(path, PRIVATE_LESSON_SUBMITTED_RECORD_MAX_BYTES),
+      id2
+    );
+  }
+  const present = (path) => lstat4(path).then(
+    () => true,
+    (error) => {
+      if (isMissingError2(error)) return false;
+      throw error;
+    }
+  );
+  try {
+    assertDraftId(correction);
+    if (original.toLowerCase() === correction.toLowerCase() || await present(tombstonePath(directory, correction)) || await present(replacedRecordPath(directory, correction)))
+      return false;
+    const old = await readDraft(original).catch(() => readRecord2(original));
+    if (!isIsoTimestamp(old.created_at)) return false;
+    const next = await present(submittedRecordPath(directory, correction)) ? await readRecord2(correction) : await readDraft(correction);
+    if (!isIsoTimestamp(next.created_at) || Date.parse(next.created_at) <= Date.parse(old.created_at))
+      return false;
+    if (next.state !== "submitted") {
+      return !acceptedPrivateLessonReplacement(directory, next);
+    }
+    const record4 = next.version === "private-lesson-outbox-submitted-v1" ? next : validatedCompletion(next);
+    return record4 !== null && Date.parse(record4.expires_at) > now.getTime();
+  } catch {
+    return false;
+  }
+}
+async function deletePrivateLessonDraft(draftId, confirmed, options = {}, correction = "none") {
   if (!confirmed) {
     throw new Error(
       "Explicit confirmation is required to delete a private lesson draft."
@@ -32535,11 +33820,19 @@ async function deletePrivateLessonDraft(draftId, confirmed, options = {}) {
       outbox.directory,
       draftId
     );
-    if (existsSync2(deletionPath) && !existsSync2(path) && !existsSync2(completionPath) && !existsSync2(replacedPath) && quarantined.length === 0) {
+    if (existsSync3(deletionPath) && !existsSync3(path) && !existsSync3(completionPath) && !existsSync3(replacedPath) && quarantined.length === 0) {
       throw new PrivateLessonDraftUnavailableError(draftId, "deleted");
     }
-    if (!existsSync2(path) && !existsSync2(completionPath) && !existsSync2(deletionPath) && !existsSync2(replacedPath) && quarantined.length === 0) {
+    if (!existsSync3(path) && !existsSync3(completionPath) && !existsSync3(deletionPath) && !existsSync3(replacedPath) && quarantined.length === 0) {
       throw new PrivateLessonDraftUnavailableError(draftId, "unknown");
+    }
+    if (correction !== "none" && !await hasNewerCorrection(
+      outbox,
+      draftId,
+      correction,
+      options.now ?? /* @__PURE__ */ new Date()
+    )) {
+      throw new PrivateLessonDeletionRefusedError(draftId);
     }
     await removeCanonicalPrivateLessonEntry(path);
     await removeCanonicalPrivateLessonEntry(completionPath);
@@ -32594,8 +33887,8 @@ async function privateLessonOutboxSummary(options = {}) {
     const terminalReasons = {};
     let corruptFiles = 0;
     for (const name of entries) {
-      const path = join6(outbox.directory, name);
-      const metadata2 = await lstat3(path);
+      const path = join9(outbox.directory, name);
+      const metadata2 = await lstat4(path);
       if (name.endsWith(".deleted.json")) {
         deletionTombstones += 1;
         continue;
@@ -32732,7 +34025,7 @@ async function inspectPrivateLessonOutboxSnapshotUnlocked(outbox, options) {
         corruptFiles += 1;
         continue;
       }
-      const path = join6(outbox.directory, entry.name);
+      const path = join9(outbox.directory, entry.name);
       if (entry.name.endsWith(".replaced.json")) {
         replacedRecords += 1;
         try {
@@ -32881,14 +34174,14 @@ async function inspectPrivateLessonOutboxSnapshotUnlocked(outbox, options) {
           drafts.push(privateLessonDraftListItem(draft));
           continue;
         }
-        if (!existsSync2(submittedRecordPath(outbox.directory, draftId))) {
+        if (!existsSync3(submittedRecordPath(outbox.directory, draftId))) {
           await compactLegacySubmittedDraftUnlocked(draft, outbox);
         }
         drafts.push(submittedRecordListItem(completion));
         continue;
       }
       if (draft.state === "superseded_redactor") {
-        terminalBytes += (await lstat3(path)).size;
+        terminalBytes += (await lstat4(path)).size;
         const reason = draft.terminal_reason;
         terminalReasons[reason] = (terminalReasons[reason] ?? 0) + 1;
       }
@@ -32990,7 +34283,7 @@ async function inspectPrivateLessonOutboxHealth(options = {}) {
     encryption?.source,
     inventory
   );
-  if (!existsSync2(directory)) {
+  if (!existsSync3(directory)) {
     const ceilingBytes = privateLessonOutboxMaxBytes(env);
     return {
       storage_initialized: false,
@@ -33019,7 +34312,7 @@ async function inspectPrivateLessonOutboxHealth(options = {}) {
       recovery_required_count: 0
     };
   }
-  const metadata2 = await lstat3(directory);
+  const metadata2 = await lstat4(directory);
   assertPrivateLessonPathMetadata(metadata2, "directory");
   const keyFile = await keyFileState();
   if (encryption) {
@@ -33057,8 +34350,8 @@ async function inspectPrivateLessonOutboxHealth(options = {}) {
     let corruptFiles = 0;
     const terminalReasons = {};
     for (const name of entries) {
-      const path = join6(directory, name);
-      const entry = await lstat3(path);
+      const path = join9(directory, name);
+      const entry = await lstat4(path);
       totalBytes += entry.size;
       if (name.endsWith(".deleted.json")) {
         deletionTombstones += 1;
@@ -33132,13 +34425,13 @@ async function inspectPrivateLessonOutboxHealth(options = {}) {
     };
   });
 }
-function privateLessonOutboxDirectory(env = process.env, homeDirectory = homedir3()) {
-  const stateRoot2 = env.XDG_STATE_HOME?.trim() || join6(homeDirectory, ".local", "state");
-  return join6(stateRoot2, "remembrance", "private-lessons");
+function privateLessonOutboxDirectory(env = process.env, homeDirectory = homedir5()) {
+  const stateRoot2 = env.XDG_STATE_HOME?.trim() || join9(homeDirectory, ".local", "state");
+  return join9(stateRoot2, "remembrance", "private-lessons");
 }
-function privateLessonOutboxKeyPath(env = process.env, homeDirectory = homedir3()) {
-  const configRoot = env.XDG_CONFIG_HOME?.trim() || join6(homeDirectory, ".config");
-  return join6(configRoot, "remembrance", "private-lesson-outbox.key");
+function privateLessonOutboxKeyPath(env = process.env, homeDirectory = homedir5()) {
+  const configRoot = env.XDG_CONFIG_HOME?.trim() || join9(homeDirectory, ".config");
+  return join9(configRoot, "remembrance", "private-lesson-outbox.key");
 }
 function privateLessonOutboxMaxBytes(env = process.env) {
   const configured = env.REMEMBRANCE_PRIVATE_LESSON_OUTBOX_MAX_BYTES?.trim();
@@ -33267,13 +34560,13 @@ function privateLearningKeyBootstrapHold(inventory, keychain, stage = "fallback_
 }
 async function resolveFallbackOutboxEncryption(options) {
   const path = privateLessonOutboxKeyPath(options.env, options.homeDirectory);
-  await ensurePrivateLessonDirectory(dirname6(path));
+  await ensurePrivateLessonDirectory(dirname7(path));
   let encoded;
   try {
     encoded = await readConcurrentPrivateLessonFallbackKey(path);
   } catch (error) {
     if (!isMissingError2(error)) throw error;
-    encoded = randomBytes6(32).toString("base64url");
+    encoded = randomBytes8(32).toString("base64url");
     try {
       await atomicWritePrivate(path, `${encoded}
 `);
@@ -33347,11 +34640,11 @@ async function rememberPrivateLessonPolicyFloor(binding, options = {}, legacyPol
       "policy_sequence_conflict"
     );
   }
-  const identityPath2 = join6(
+  const identityPath2 = join9(
     directory,
     `.policy-identity.${audience}.${binding.policy_sequence}.${digest3}.json`
   );
-  const legacyPath = join6(
+  const legacyPath = join9(
     directory,
     `.policy.${audience}.${binding.policy_sequence}.${legacyDigest}.json`
   );
@@ -33414,7 +34707,7 @@ async function ensurePrivateLessonDirectory(path) {
       return;
     }
     await mkdir3(path, { recursive: true, mode: 448 });
-    const before = await lstat3(path);
+    const before = await lstat4(path);
     assertPrivateLessonPathIdentity(before, "directory");
     if ((before.mode & 18) !== 0) {
       throw new PrivateOutboxStorageError(
@@ -33422,7 +34715,7 @@ async function ensurePrivateLessonDirectory(path) {
         "directory_setup"
       );
     }
-    const handle = await open4(path, constants7.O_RDONLY | constants7.O_NOFOLLOW);
+    const handle = await open4(path, constants8.O_RDONLY | constants8.O_NOFOLLOW);
     try {
       const opened = await handle.stat();
       assertPrivateLessonPathIdentity(opened, "directory");
@@ -33433,7 +34726,7 @@ async function ensurePrivateLessonDirectory(path) {
         );
       }
       await handle.chmod(448);
-      const after = await lstat3(path);
+      const after = await lstat4(path);
       if (after.dev !== opened.dev || after.ino !== opened.ino) {
         throw new PrivateOutboxStorageError(
           "outbox_path_unsafe",
@@ -33469,7 +34762,7 @@ async function reconcileExplicitDeletionTombstones(directory) {
       let tombstone;
       try {
         tombstone = parseDeletionTombstone(
-          await readBoundedFile(join6(directory, name), 4 * 1024),
+          await readBoundedFile(join9(directory, name), 4 * 1024),
           name.slice(0, -".deleted.json".length)
         );
       } catch {
@@ -33486,7 +34779,7 @@ async function reconcileExplicitDeletionTombstones(directory) {
         }
       ];
       for (const retained of retainedPaths) {
-        if (!existsSync2(retained.path)) continue;
+        if (!existsSync3(retained.path)) continue;
         try {
           await assertRegularPrivateFile(retained.path, retained.maxBytes);
           await unlink3(retained.path);
@@ -33525,7 +34818,7 @@ async function writeDraftUnlocked(draft, outbox, replace, _currentOutboxBytes, a
   if (plaintext.length > PRIVATE_LESSON_DRAFT_MAX_BYTES) {
     throw new Error("Private lesson draft exceeds its local size limit.");
   }
-  const nonce = randomBytes6(12);
+  const nonce = randomBytes8(12);
   const aad = Buffer.from(
     canonicalJson({
       version: "private-lesson-outbox-envelope-v1",
@@ -33881,7 +35174,7 @@ async function reconcileSubmittedRecordsUnlocked(directory, now) {
         continue;
       }
       const retainedDraft = draftPath(directory, draftId);
-      if (existsSync2(retainedDraft)) {
+      if (existsSync3(retainedDraft)) {
         try {
           await assertRegularPrivateFile(
             retainedDraft,
@@ -34070,7 +35363,7 @@ function parseReplacedRecord(serialized, expectedDraftId) {
 }
 async function readReplacedRecordUnlocked(directory, draftId) {
   const path = replacedRecordPath(directory, draftId);
-  if (!existsSync2(path)) return null;
+  if (!existsSync3(path)) return null;
   try {
     await assertRegularPrivateFile(path, PRIVATE_LESSON_SUBMITTED_RECORD_MAX_BYTES);
     return parseReplacedRecord(
@@ -34103,7 +35396,7 @@ async function reconcileReplacedRecordsUnlocked(directory, entries, now) {
       try {
         record4 = parseReplacedRecord(
           await readBoundedFile(
-            join6(directory, name),
+            join9(directory, name),
             PRIVATE_LESSON_SUBMITTED_RECORD_MAX_BYTES
           ),
           draftId
@@ -34112,7 +35405,7 @@ async function reconcileReplacedRecordsUnlocked(directory, entries, now) {
         continue;
       }
       const retained = draftPath(directory, draftId);
-      if (existsSync2(retained)) {
+      if (existsSync3(retained)) {
         try {
           await assertRegularPrivateFile(retained, PRIVATE_LESSON_DRAFT_MAX_BYTES);
           await unlink3(retained);
@@ -34121,7 +35414,7 @@ async function reconcileReplacedRecordsUnlocked(directory, entries, now) {
         }
       }
       if (Date.parse(record4.expires_at) <= now.getTime()) {
-        await unlink3(join6(directory, name));
+        await unlink3(join9(directory, name));
         changed = true;
       }
     }
@@ -34154,7 +35447,7 @@ async function privateLessonRecoveryItems(options = {}) {
         }
         try {
           const validatedDraft = await validatePrivateLessonCanonicalPath(
-            join6(outbox.directory, entry.name),
+            join9(outbox.directory, entry.name),
             entry.name,
             outbox.encryption
           );
@@ -34196,7 +35489,7 @@ async function privateLessonRecoveryItems(options = {}) {
   });
 }
 async function appendPrivateLessonQuarantineRecoveryItems(directory, items) {
-  const quarantine = join6(directory, "quarantine");
+  const quarantine = join9(directory, "quarantine");
   const quarantined = await readdir(quarantine, {
     withFileTypes: true
   }).catch((error) => {
@@ -34206,6 +35499,7 @@ async function appendPrivateLessonQuarantineRecoveryItems(directory, items) {
   for (const entry of quarantined) {
     const match = entry.name.match(/^(pld_[A-Za-z0-9_-]{8,96})\./u);
     if (!match) continue;
+    if (await isEmptyLeftover(quarantine, entry.name, "write")) continue;
     items.push(
       privateLessonRecoveryItem(
         match[1],
@@ -34213,7 +35507,7 @@ async function appendPrivateLessonQuarantineRecoveryItems(directory, items) {
       )
     );
   }
-  const lockQuarantine = join6(quarantine, "locks");
+  const lockQuarantine = join9(quarantine, "locks");
   for (const entry of await readdir(lockQuarantine, {
     withFileTypes: true
   }).catch((error) => {
@@ -34222,6 +35516,7 @@ async function appendPrivateLessonQuarantineRecoveryItems(directory, items) {
   })) {
     const match = entry.name.match(/^(pld_recovery_[a-f0-9]{24})\./u);
     if (!match) continue;
+    if (await isEmptyLeftover(lockQuarantine, entry.name, "lock")) continue;
     items.push(privateLessonRecoveryItem(match[1], "malformed_lock_artifact"));
   }
 }
@@ -34241,7 +35536,7 @@ function privateLessonRecoveryItem(draftId, reasonCode, storageError) {
       lane: "private_lesson",
       draft_id: draftId,
       reason_code: reasonCode,
-      remediation: "Retry the retained draft. If retry cannot recover it, re-capture the lesson from current safe task context with capture_learning before considering deletion.",
+      remediation: "Retry the retained draft. If retry cannot recover it, re-capture the lesson from current safe task context with capture_learning.",
       next_action: {
         tool: "retry_private_lesson_candidate",
         arguments: { draft_id: draftId }
@@ -34261,7 +35556,7 @@ function privateLessonRecoveryItem(draftId, reasonCode, storageError) {
     lane: "private_lesson",
     draft_id: draftId,
     reason_code: reasonCode,
-    confirmed_delete_tool: "delete_private_lesson_candidate"
+    remediation: PRIVATE_LEARNING_RECOVERY_REMEDIATION
   };
 }
 async function reconcilePrivateLessonTemporaryWrites(directory, encryption) {
@@ -34272,13 +35567,13 @@ async function reconcilePrivateLessonTemporaryWrites(directory, encryption) {
   return withWindowsPrivateDirectoryReadOperation(directory, inventoryNames, async () => {
     for (const entry of inventoryEntries) {
       if (/^\.[a-f0-9]{24}\.(?:capacity|replaced)\.tmp$/u.test(entry.name) && entry.isFile()) {
-        await unlink3(join6(directory, entry.name));
+        await unlink3(join9(directory, entry.name));
         continue;
       }
       if (!/^\.[a-f0-9]{24}\.tmp$/u.test(entry.name) || !entry.isFile()) {
         continue;
       }
-      const path = join6(directory, entry.name);
+      const path = join9(directory, entry.name);
       let value;
       let draftId;
       try {
@@ -34314,8 +35609,8 @@ async function reconcilePrivateLessonTemporaryWrites(directory, encryption) {
       ]);
     }
     for (const [target, temporaryValues] of groups) {
-      const targetPath = join6(directory, target);
-      const targetMetadata = await lstat3(targetPath).catch((error) => {
+      const targetPath = join9(directory, target);
+      const targetMetadata = await lstat4(targetPath).catch((error) => {
         if (isMissingError2(error)) return null;
         throw error;
       });
@@ -34331,7 +35626,7 @@ async function reconcilePrivateLessonTemporaryWrites(directory, encryption) {
         }
         for (const temporary of temporaryValues) {
           if (current !== null && temporary.value === current) {
-            await unlink3(join6(directory, temporary.name));
+            await unlink3(join9(directory, temporary.name));
           } else {
             await quarantinePrivateLessonTemporary(
               directory,
@@ -34345,10 +35640,10 @@ async function reconcilePrivateLessonTemporaryWrites(directory, encryption) {
       }
       const first = temporaryValues[0];
       if (temporaryValues.every((item) => item.value === first.value)) {
-        await rename3(join6(directory, first.name), targetPath);
+        await rename3(join9(directory, first.name), targetPath);
         if (process.platform !== "win32") await chmod2(targetPath, 384);
         for (const duplicate of temporaryValues.slice(1)) {
-          await unlink3(join6(directory, duplicate.name));
+          await unlink3(join9(directory, duplicate.name));
         }
       } else {
         const draftId = target.slice(0, -".lesson.json".length);
@@ -34423,13 +35718,13 @@ function derivedPrivateLessonRecoveryId(value) {
   return `pld_recovery_${hashValue(value).replace(/^sha256:/u, "").slice(0, 20)}`;
 }
 async function quarantinePrivateLessonTemporary(directory, draftId, temporaryName, reason) {
-  const quarantine = join6(directory, "quarantine");
+  const quarantine = join9(directory, "quarantine");
   await ensurePrivateLessonDirectory(quarantine);
   await rename3(
-    join6(directory, temporaryName),
-    join6(
+    join9(directory, temporaryName),
+    join9(
       quarantine,
-      `${draftId}.${reason}.${randomBytes6(8).toString("hex")}.retained`
+      `${draftId}.${reason}.${randomBytes8(8).toString("hex")}.retained`
     )
   );
 }
@@ -34441,8 +35736,8 @@ async function retainedPrivateLessonArtifactStats(directory) {
     for (const entry of await readdir(path, { withFileTypes: true })) {
       if (entry.name === `.${PRIVATE_LESSON_OUTBOX_LOCK_NAMESPACE}.lock`)
         continue;
-      const child = join6(path, entry.name);
-      const metadata2 = await lstat3(child).catch((error) => {
+      const child = join9(path, entry.name);
+      const metadata2 = await lstat4(child).catch((error) => {
         if (isMissingError2(error)) return null;
         throw error;
       });
@@ -34462,7 +35757,7 @@ async function retainedPrivateLessonArtifactStats(directory) {
 async function readPrivateLessonCapacityRejection(directory) {
   try {
     const parsed = JSON.parse(
-      readSecureLocalText(join6(directory, PRIVATE_LESSON_CAPACITY_STATE_FILE), {
+      readSecureLocalText(join9(directory, PRIVATE_LESSON_CAPACITY_STATE_FILE), {
         maxBytes: PRIVATE_LESSON_CAPACITY_STATE_MAX_BYTES
       })
     );
@@ -34472,10 +35767,10 @@ async function readPrivateLessonCapacityRejection(directory) {
   }
 }
 async function recordPrivateLessonCapacityRejection(directory, rejectedCaptureBytes) {
-  const path = join6(directory, PRIVATE_LESSON_CAPACITY_STATE_FILE);
-  const temporary = join6(
+  const path = join9(directory, PRIVATE_LESSON_CAPACITY_STATE_FILE);
+  const temporary = join9(
     directory,
-    `.${randomBytes6(12).toString("hex")}.capacity.tmp`
+    `.${randomBytes8(12).toString("hex")}.capacity.tmp`
   );
   const encoded = `${canonicalJson({
     version: "private-outbox-capacity-v1",
@@ -34493,7 +35788,7 @@ async function recordPrivateLessonCapacityRejection(directory, rejectedCaptureBy
   }
 }
 async function privateLessonQuarantineEntriesForDraft(directory, draftId) {
-  const quarantine = join6(directory, "quarantine");
+  const quarantine = join9(directory, "quarantine");
   const entries = await readdir(quarantine, { withFileTypes: true }).catch(
     (error) => {
       if (isMissingError2(error)) return [];
@@ -34502,8 +35797,8 @@ async function privateLessonQuarantineEntriesForDraft(directory, draftId) {
   );
   const matches = entries.filter(
     (entry) => entry.name.startsWith(`${draftId}.`) && (entry.isFile() || entry.isDirectory() || entry.isSymbolicLink())
-  ).map((entry) => join6(quarantine, entry.name));
-  const locks = join6(quarantine, "locks");
+  ).map((entry) => join9(quarantine, entry.name));
+  const locks = join9(quarantine, "locks");
   const lockEntries = await readdir(locks, { withFileTypes: true }).catch(
     (error) => {
       if (isMissingError2(error)) return [];
@@ -34514,11 +35809,11 @@ async function privateLessonQuarantineEntriesForDraft(directory, draftId) {
     ...matches,
     ...lockEntries.filter(
       (entry) => entry.name.startsWith(`${draftId}.`) && (entry.isFile() || entry.isDirectory() || entry.isSymbolicLink())
-    ).map((entry) => join6(locks, entry.name))
+    ).map((entry) => join9(locks, entry.name))
   ];
 }
 async function removeCanonicalPrivateLessonEntry(path) {
-  const metadata2 = await lstat3(path).catch((error) => {
+  const metadata2 = await lstat4(path).catch((error) => {
     if (isMissingError2(error)) return null;
     throw error;
   });
@@ -34539,8 +35834,8 @@ async function secureOutboxEntries(directory) {
 }
 async function assertRegularPrivateFile(path, maxBytes) {
   if (process.platform === "win32") {
-    const before = await lstat3(path, { bigint: true });
-    const handle = await open4(path, constants7.O_RDONLY | (constants7.O_NOFOLLOW ?? 0));
+    const before = await lstat4(path, { bigint: true });
+    const handle = await open4(path, constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0));
     try {
       const opened = await handle.stat({ bigint: true });
       assertWindowsPrivateRead(path, "file", before, opened);
@@ -34552,7 +35847,7 @@ async function assertRegularPrivateFile(path, maxBytes) {
     }
     return;
   }
-  const metadata2 = await lstat3(path);
+  const metadata2 = await lstat4(path);
   assertPrivateLessonPathMetadata(metadata2, "file");
   if (metadata2.size > maxBytes) {
     throw new Error("Private lesson outbox entry exceeds its size limit.");
@@ -34570,18 +35865,18 @@ async function atomicWritePrivate(path, data) {
   } finally {
     await handle.close();
   }
-  await syncDirectory2(dirname6(path));
+  await syncDirectory2(dirname7(path));
 }
 async function atomicCreatePrivateLessonEntry(path, data, temporarySuffix = ".tmp") {
-  const temporary = join6(
-    dirname6(path),
-    `.${randomBytes6(12).toString("hex")}${temporarySuffix}`
+  const temporary = join9(
+    dirname7(path),
+    `.${randomBytes8(12).toString("hex")}${temporarySuffix}`
   );
   try {
     await atomicWritePrivate(temporary, data);
     await link(temporary, path);
     if (process.platform !== "win32") await chmod2(path, 384);
-    await syncDirectory2(dirname6(path));
+    await syncDirectory2(dirname7(path));
   } finally {
     await unlink3(temporary).catch(() => {
     });
@@ -34589,15 +35884,15 @@ async function atomicCreatePrivateLessonEntry(path, data, temporarySuffix = ".tm
 }
 async function atomicReplacePrivate(path, data) {
   await assertRegularPrivateFile(path, PRIVATE_LESSON_DRAFT_MAX_BYTES);
-  const temporary = join6(
-    dirname6(path),
-    `.${randomBytes6(12).toString("hex")}.tmp`
+  const temporary = join9(
+    dirname7(path),
+    `.${randomBytes8(12).toString("hex")}.tmp`
   );
   try {
     await atomicWritePrivate(temporary, data);
     await rename3(temporary, path);
     if (process.platform !== "win32") await chmod2(path, 384);
-    await syncDirectory2(dirname6(path));
+    await syncDirectory2(dirname7(path));
   } finally {
     await unlink3(temporary).catch(() => {
     });
@@ -34704,7 +35999,7 @@ async function readExistingFallbackOutboxEncryption(env, options) {
   }
 }
 async function privateLessonFallbackKeyState(options, activeSource, inventory) {
-  const present = await lstat3(
+  const present = await lstat4(
     privateLessonOutboxKeyPath(options.env, options.homeDirectory)
   ).then(
     () => true,
@@ -34734,23 +36029,23 @@ async function privateLessonFallbackKeyState(options, activeSource, inventory) {
 }
 function privateLearningOutboxDirectories(options) {
   const env = options.env ?? process.env;
-  const homeDirectory = options.homeDirectory ?? homedir3();
-  const stateRoot2 = env.XDG_STATE_HOME?.trim() || join6(homeDirectory, ".local", "state");
+  const homeDirectory = options.homeDirectory ?? homedir5();
+  const stateRoot2 = env.XDG_STATE_HOME?.trim() || join9(homeDirectory, ".local", "state");
   const directories = /* @__PURE__ */ new Set();
   if (options.outboxDirectory) {
     directories.add(options.outboxDirectory);
     const lane = basename(options.outboxDirectory);
     if (lane === "private-lessons" || lane === "private-skills") {
       directories.add(
-        join6(
-          dirname6(options.outboxDirectory),
+        join9(
+          dirname7(options.outboxDirectory),
           lane === "private-lessons" ? "private-skills" : "private-lessons"
         )
       );
     }
   } else {
-    directories.add(join6(stateRoot2, "remembrance", "private-lessons"));
-    directories.add(join6(stateRoot2, "remembrance", "private-skills"));
+    directories.add(join9(stateRoot2, "remembrance", "private-lessons"));
+    directories.add(join9(stateRoot2, "remembrance", "private-skills"));
   }
   return directories;
 }
@@ -34806,19 +36101,19 @@ function emptyOutboxCounts() {
 }
 function draftPath(directory, draftId) {
   assertDraftId(draftId);
-  return join6(directory, `${draftId}.lesson.json`);
+  return join9(directory, `${draftId}.lesson.json`);
 }
 function submittedRecordPath(directory, draftId) {
   assertDraftId(draftId);
-  return join6(directory, `${draftId}.submitted.json`);
+  return join9(directory, `${draftId}.submitted.json`);
 }
 function tombstonePath(directory, draftId) {
   assertDraftId(draftId);
-  return join6(directory, `${draftId}.deleted.json`);
+  return join9(directory, `${draftId}.deleted.json`);
 }
 function replacedRecordPath(directory, draftId) {
   assertDraftId(draftId);
-  return join6(directory, `${draftId}.replaced.json`);
+  return join9(directory, `${draftId}.replaced.json`);
 }
 function privateLessonReplacementDraftId(replacementOf, payloadDigest) {
   assertDraftId(replacementOf);
@@ -35241,11 +36536,11 @@ var require_commonmark = __commonJS({
         }
         return cache2;
       }
-      function encode(string, exclude, keepEscaped) {
+      function encode2(string, exclude, keepEscaped) {
         var i, l, code18, nextCode, cache2, result = "";
         if (typeof exclude !== "string") {
           keepEscaped = exclude;
-          exclude = encode.defaultChars;
+          exclude = encode2.defaultChars;
         }
         if (typeof keepEscaped === "undefined") {
           keepEscaped = true;
@@ -35280,9 +36575,9 @@ var require_commonmark = __commonJS({
         }
         return result;
       }
-      encode.defaultChars = ";/?:@&=+$,-_.!~*'()#";
-      encode.componentChars = "-_.!~*'()";
-      var encode_1 = encode;
+      encode2.defaultChars = ";/?:@&=+$,-_.!~*'()#";
+      encode2.componentChars = "-_.!~*'()";
+      var encode_1 = encode2;
       var commonjsGlobal = typeof globalThis !== "undefined" ? globalThis : typeof window !== "undefined" ? window : typeof global !== "undefined" ? global : typeof self !== "undefined" ? self : {};
       function unwrapExports(x) {
         return x && x.__esModule && Object.prototype.hasOwnProperty.call(x, "default") ? x["default"] : x;
@@ -42101,7 +43396,7 @@ var require_commonmark = __commonJS({
           return decode.decodeXML(data);
         }
         exports3.decodeStrict = decodeStrict;
-        function encode2(data, options) {
+        function encode22(data, options) {
           if (options === void 0) {
             options = EntityLevel.XML;
           }
@@ -42116,7 +43411,7 @@ var require_commonmark = __commonJS({
           }
           return encode$1.encodeXML(data);
         }
-        exports3.encode = encode2;
+        exports3.encode = encode22;
         var encode_22 = encode$1;
         Object.defineProperty(exports3, "encodeXML", { enumerable: true, get: function() {
           return encode_22.encodeXML;
@@ -59948,7 +61243,7 @@ var SENSITIVE_KEY_SAFE_EXACT2 = /* @__PURE__ */ new Set([
   "authentication_method",
   "authentication_methods"
 ]);
-var SECRET_PATTERNS2 = SECRET_PATTERN_SPECS2.map(
+var SECRET_PATTERNS3 = SECRET_PATTERN_SPECS2.map(
   ([source, flags]) => new RegExp(source, flags)
 );
 function emailAddressSpans2(value) {
@@ -60097,7 +61392,7 @@ function translateReviewedDeclaration({
   }
   return output;
 }
-var programs = SECRET_PATTERNS2.slice(PRIVATE_KEY_ENVELOPE_PATTERN_COUNT2).map(
+var programs = SECRET_PATTERNS3.slice(PRIVATE_KEY_ENVELOPE_PATTERN_COUNT2).map(
   (pattern) => RE2JS.compile(
     translateReviewedDeclaration({
       source: pattern.source,
@@ -62354,19 +63649,19 @@ function recordRecoveryAttempt(rawState, identity2, rawCandidate, outcome) {
     disposition: "recorded"
   };
 }
-var PRIVATE_LEARNING_INSPECTOR_DIGEST = "sha256:79f414e69dc023c6682178594136f580d6f22314773445cc1eebe95217c2b7ae";
+var PRIVATE_LEARNING_INSPECTOR_DIGEST2 = "sha256:79f414e69dc023c6682178594136f580d6f22314773445cc1eebe95217c2b7ae";
 function inspectBoundedPrivateLearningRoot(input) {
   return Object.freeze({
     ...inspectBoundedPrivateLearning(input),
-    inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST
+    inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST2
   });
 }
 
 // src/private-skill-native-context.ts
-import { createHash as createHash4 } from "node:crypto";
+import { createHash as createHash6 } from "node:crypto";
 
 // src/private-skill-native-authority.ts
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash5 } from "node:crypto";
 var PRIVATE_SKILL_NATIVE_AUTHORITY_VERSION = "private-skill-native-authority-v1";
 var PRIVATE_SKILL_NATIVE_AUTHORITY_TTL_MS = 3e4;
 var PRIVATE_SKILL_NATIVE_AUTHORITY_COMMAND_MAX_BYTES = 64 * 1024;
@@ -62577,7 +63872,7 @@ function isDigest2(value) {
   return typeof value === "string" && DIGEST2.test(value);
 }
 function digest(value) {
-  return `sha256:${createHash3("sha256").update(value, "utf8").digest("hex")}`;
+  return `sha256:${createHash5("sha256").update(value, "utf8").digest("hex")}`;
 }
 function invalid() {
   throw new Error("native_context_authority_invalid");
@@ -62656,7 +63951,7 @@ function createPrivateSkillNativeContext(rawSource) {
   const inspected = inspect(rawSource);
   if (!inspected)
     return unavailable("native_context_inspection_failed", "inspection");
-  if (inspected.inspector_digest !== PRIVATE_LEARNING_INSPECTOR_DIGEST) {
+  if (inspected.inspector_digest !== PRIVATE_LEARNING_INSPECTOR_DIGEST2) {
     return unavailable("native_context_inspector_mismatch", "inspection");
   }
   if (inspected.outcome === "operational_failure") {
@@ -62726,7 +64021,7 @@ function independentlyUnchanged(context, stage) {
   if (!result || result.outcome === "operational_failure") {
     return unavailable("native_context_inspection_failed", stage);
   }
-  if (result.inspector_digest !== PRIVATE_LEARNING_INSPECTOR_DIGEST) {
+  if (result.inspector_digest !== PRIVATE_LEARNING_INSPECTOR_DIGEST2) {
     return unavailable("native_context_inspector_mismatch", stage);
   }
   return isUnchanged(result, context) ? null : unavailable("native_context_not_unchanged", stage);
@@ -62747,11 +64042,11 @@ function makeContext(source_digest, context) {
     context_id: contextId(
       source_digest,
       context_digest,
-      PRIVATE_LEARNING_INSPECTOR_DIGEST
+      PRIVATE_LEARNING_INSPECTOR_DIGEST2
     ),
     source_digest,
     context_digest,
-    inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST,
+    inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST2,
     context,
     partial: true
   });
@@ -62763,7 +64058,7 @@ function normalizeContext(value) {
   return value.normalize("NFC").replace(/\r\n?/gu, "\n").trim();
 }
 function digest2(value) {
-  return `sha256:${createHash4("sha256").update(value, "utf8").digest("hex")}`;
+  return `sha256:${createHash6("sha256").update(value, "utf8").digest("hex")}`;
 }
 function validText(value) {
   return typeof value === "string" && value.trim().length > 0 && !/[\uD800-\uDFFF]/u.test(value);
@@ -63197,7 +64492,7 @@ function inspectPrivateSkillCandidate(candidate) {
     status: "invalid",
     error_code: reason === "source_projection_invalid" ? reason : "local_inspection_failure",
     decision: {
-      inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST,
+      inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST2,
       outcome: "operational_failure",
       reason_code: reason,
       failure_stage: stage
@@ -63207,7 +64502,7 @@ function inspectPrivateSkillCandidate(candidate) {
   try {
     const { token_estimate: tokenEstimate, ...skill } = candidate;
     const result = inspectBoundedPrivateLearningRoot(skill);
-    if (!record3(result) || result.inspector_digest !== PRIVATE_LEARNING_INSPECTOR_DIGEST)
+    if (!record3(result) || result.inspector_digest !== PRIVATE_LEARNING_INSPECTOR_DIGEST2)
       return failure2("inspector_contract_invalid", "original");
     if (result.status === "incomplete" && result.outcome === "operational_failure") {
       const reason = reasons.includes(result.reason) ? result.reason : "inspection_internal_failure";
@@ -63221,7 +64516,7 @@ function inspectPrivateSkillCandidate(candidate) {
         status: "incomplete",
         reason: result.reason,
         decision: {
-          inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST,
+          inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST2,
           outcome: result.outcome,
           reason_code: result.reason,
           failure_stage: null,
@@ -63254,7 +64549,7 @@ function inspectPrivateSkillCandidate(candidate) {
       status: "complete",
       candidate: projected.data,
       decision: {
-        inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST,
+        inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST2,
         outcome: result.outcome,
         reason_code: null,
         failure_stage: null
@@ -63266,10 +64561,10 @@ function inspectPrivateSkillCandidate(candidate) {
 }
 
 // src/private-skill-outbox.ts
-import { createCipheriv as createCipheriv3, createDecipheriv as createDecipheriv3, randomBytes as randomBytes7 } from "node:crypto";
+import { createCipheriv as createCipheriv3, createDecipheriv as createDecipheriv3, randomBytes as randomBytes9 } from "node:crypto";
 import {
   chmod as chmod3,
-  lstat as lstat4,
+  lstat as lstat5,
   mkdir as mkdir4,
   open as open5,
   readdir as readdir2,
@@ -63277,9 +64572,9 @@ import {
   rm as rm2,
   unlink as unlink4
 } from "node:fs/promises";
-import { existsSync as existsSync3 } from "node:fs";
-import { homedir as homedir4 } from "node:os";
-import { dirname as dirname7, join as join7 } from "node:path";
+import { existsSync as existsSync4 } from "node:fs";
+import { homedir as homedir6 } from "node:os";
+import { dirname as dirname8, join as join10 } from "node:path";
 
 // src/private-skill-outbox-state.ts
 var PRIVATE_SKILL_REFORMULATION_MAX_ATTEMPTS = 3;
@@ -63802,7 +65097,7 @@ async function rememberVerifiedPrivateSkillDestinationAudience(access, organizat
   );
   const destination = privateSkillDestinationForAccess(access);
   const directory = options.outboxDirectory ?? privateSkillOutboxDirectory(options.env, options.homeDirectory);
-  await ensurePrivateDirectory(directory);
+  await ensurePrivateDirectory2(directory);
   await withPrivateSkillOutboxLock(directory, async () => {
     const cache2 = await readPrivateSkillDestinationAudienceCache(directory);
     const existing = findPrivateSkillDestinationAudience(cache2, destination);
@@ -63884,7 +65179,7 @@ async function queuePrivateSkillCapture(rawCandidate, options = {}) {
       reformulation_attempts: [],
       recovery_epochs: createPrivateSkillRecoveryState(
         candidateDigest,
-        PRIVATE_LEARNING_INSPECTOR_DIGEST
+        PRIVATE_LEARNING_INSPECTOR_DIGEST2
       ),
       operational_retries: [],
       delivery_lineages: [],
@@ -63946,7 +65241,7 @@ async function queuePrivateSkillReformulation(draftId, rawCandidate, contextSour
       }
       const requestedOperationalCause = options.operationalCause === void 0 ? null : parsePrivateSkillOperationalRetryCause(options.operationalCause);
       const duplicateIndex = current.reformulation_attempts.findIndex(
-        (attempt2) => attempt2.candidate_digest === candidateDigest && attempt2.inspection?.inspector_digest === PRIVATE_LEARNING_INSPECTOR_DIGEST
+        (attempt2) => attempt2.candidate_digest === candidateDigest && attempt2.inspection?.inspector_digest === PRIVATE_LEARNING_INSPECTOR_DIGEST2
       );
       if (duplicateIndex >= 0 && duplicateIndex === current.reformulation_attempts.length - 1 && current.reformulation_attempts[duplicateIndex].inspection?.outcome === "operational_failure" && requestedOperationalCause) {
         assertPrivateSkillReformulationIsLocal(current);
@@ -63984,13 +65279,13 @@ async function queuePrivateSkillReformulation(draftId, rawCandidate, contextSour
       ) : null;
       const reconciledRecoveryEpochs = reconcilePrivateSkillRecoveryState(
         current,
-        PRIVATE_LEARNING_INSPECTOR_DIGEST,
+        PRIVATE_LEARNING_INSPECTOR_DIGEST2,
         authorizedContext?.context_digest
       );
       const activeRecoveryEpoch = reconciledRecoveryEpochs.epochs.at(-1);
       validatePrivateSkillReformulationAdmission({
         epoch: activeRecoveryEpoch,
-        inspectorDigest: PRIVATE_LEARNING_INSPECTOR_DIGEST,
+        inspectorDigest: PRIVATE_LEARNING_INSPECTOR_DIGEST2,
         authorizedContextDigest: authorizedContext?.context_digest ?? null,
         reformulationAvailable: privateSkillReformulationAvailable(current),
         retainedAttemptCount: current.reformulation_attempts.length,
@@ -64128,11 +65423,11 @@ function privateSkillSourceProjection(draftId, inputCandidateDigest, inputCandid
       candidateDigest
     ),
     created_at: now.toISOString(),
-    inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST
+    inspector_digest: PRIVATE_LEARNING_INSPECTOR_DIGEST2
   });
 }
 function refreshPrivateSkillInspector(current, now) {
-  if (current.inspection?.inspector_digest === PRIVATE_LEARNING_INSPECTOR_DIGEST || !privateSkillInspectorRefreshAllowed(current) || current.state !== "ready" && current.state !== "held_safety" && current.state !== "held_validation")
+  if (current.inspection?.inspector_digest === PRIVATE_LEARNING_INSPECTOR_DIGEST2 || !privateSkillInspectorRefreshAllowed(current) || current.state !== "ready" && current.state !== "held_safety" && current.state !== "held_validation")
     return current;
   const effective = current.reformulation_status === null || current.reformulation_status === "candidate_ready" ? selectEffectivePrivateSkillCandidate(current) : null;
   const source = effective?.candidate ?? current.candidate;
@@ -64175,9 +65470,9 @@ function refreshPrivateSkillInspector(current, now) {
   }
   const recoveryEpochs = reconcilePrivateSkillRecoveryState(
     current,
-    PRIVATE_LEARNING_INSPECTOR_DIGEST
+    PRIVATE_LEARNING_INSPECTOR_DIGEST2
   );
-  const currentGeneration = recoveryEpochs.epochs.at(-1).inspector_identity === PRIVATE_LEARNING_INSPECTOR_DIGEST;
+  const currentGeneration = recoveryEpochs.epochs.at(-1).inspector_identity === PRIVATE_LEARNING_INSPECTOR_DIGEST2;
   const retainedReadyReplacement = inspection.status === "complete" && effective !== null && current.reformulation_status === "candidate_ready";
   const changedAfterPossibleDelivery = privateSkillHasUnresolvedPossibleDelivery(current) && (inspection.status !== "complete" || canonicalJson(source) !== canonicalJson(inspection.candidate));
   const deliveryBase = changedAfterPossibleDelivery ? stagePrivateSkillDeliveryResolution(current, pendingCandidateDigest, now) : current;
@@ -65032,7 +66327,7 @@ async function reinspectPrivateSkillSubmissionCandidate(draftId, options = {}) {
       const resumingResolution = current.delivery_resolution !== null;
       const resumingConfigurationHold = options.resumeConfigurationHold === true && isPrivateSkillConfigurationHold(current);
       const resumingHold = resumingReinspectionHold || resumingDestinationHold || resumingResolution || resumingConfigurationHold;
-      if (resumingReinspectionHold && !resumingResolution && current.inspection?.inspector_digest === PRIVATE_LEARNING_INSPECTOR_DIGEST && current.inspection.outcome !== "unchanged" && current.inspection.outcome !== "redacted") {
+      if (resumingReinspectionHold && !resumingResolution && current.inspection?.inspector_digest === PRIVATE_LEARNING_INSPECTOR_DIGEST2 && current.inspection.outcome !== "unchanged" && current.inspection.outcome !== "redacted") {
         return Object.freeze({ status: "held", draft: current });
       }
       if (current.state !== "ready" && current.state !== "awaiting_authorization" && current.state !== "retry_scheduled" && !resumingHold) {
@@ -65362,16 +66657,16 @@ async function recordPrivateSkillDeliveryResolutionRouteUnavailable(draftId, raw
 async function readPrivateSkillSubmittedRecord(draftId, options = {}) {
   assertPrivateSkillDraftId(draftId);
   const directory = options.outboxDirectory ?? privateSkillOutboxDirectory(options.env, options.homeDirectory);
-  await ensurePrivateDirectory(directory);
+  await ensurePrivateDirectory2(directory);
   return withPrivateSkillOutboxLock(directory, async () => {
     await reconcilePrivateSkillTerminalRecords(
       directory,
       await managedPrivateSkillOutboxEntries(directory),
       options.now ?? /* @__PURE__ */ new Date()
     );
-    if (existsSync3(privateSkillDeletionPath(directory, draftId))) return null;
+    if (existsSync4(privateSkillDeletionPath(directory, draftId))) return null;
     const submittedPath = privateSkillSubmittedPath(directory, draftId);
-    if (!existsSync3(submittedPath)) return null;
+    if (!existsSync4(submittedPath)) return null;
     const record4 = parseSubmittedRecord2(
       readSecureLocalText(submittedPath, {
         maxBytes: PRIVATE_SKILL_MARKER_MAX_BYTES
@@ -65416,7 +66711,7 @@ async function completePrivateSkillSubmission(draftId, result, options = {}) {
       );
       const existing = await readPrivateSkillSubmittedRecord(draftId, options);
       if (existing) return existing;
-      if (existsSync3(privateSkillDeletionPath(outbox.directory, draftId))) {
+      if (existsSync4(privateSkillDeletionPath(outbox.directory, draftId))) {
         throw new PrivateSkillDraftDeletedError(draftId);
       }
       const current = await readPrivateSkillDraftFrom(
@@ -65476,7 +66771,7 @@ async function deletePrivateSkillDraft(draftId, confirm, options = {}) {
   assertPrivateSkillDraftId(draftId);
   return withPrivateSkillDraftLock(draftId, async () => {
     const directory = options.outboxDirectory ?? privateSkillOutboxDirectory(options.env, options.homeDirectory);
-    await ensurePrivateDirectory(directory);
+    await ensurePrivateDirectory2(directory);
     return withPrivateSkillOutboxLock(directory, async () => {
       const deletionPath = privateSkillDeletionPath(directory, draftId);
       const substantive = await privateSkillSubstantiveEntriesByDraft(
@@ -65484,11 +66779,11 @@ async function deletePrivateSkillDraft(draftId, confirm, options = {}) {
         false
       );
       const submittedPath = privateSkillSubmittedPath(directory, draftId);
-      if (existsSync3(deletionPath)) {
+      if (existsSync4(deletionPath)) {
         await removePrivateSkillTerminalSiblings(directory, draftId, "deleted");
         return { draft_id: draftId, state: "already_absent" };
       }
-      if (!substantive.has(draftId) && !existsSync3(submittedPath) && (await privateSkillQuarantineEntriesForDraft(directory, draftId)).length === 0) {
+      if (!substantive.has(draftId) && !existsSync4(submittedPath) && (await privateSkillQuarantineEntriesForDraft(directory, draftId)).length === 0) {
         return { draft_id: draftId, state: "already_absent" };
       }
       const deletedAt = (options.now ?? /* @__PURE__ */ new Date()).toISOString();
@@ -65565,7 +66860,7 @@ async function listPrivateSkillOutbox(options = {}) {
           let draft;
           try {
             draft = await readPrivateSkillDraftFrom(
-              join7(outbox.directory, entry),
+              join10(outbox.directory, entry),
               outbox.encryption
             );
           } catch {
@@ -65675,8 +66970,8 @@ async function privateSkillOutboxSummary(options = {}) {
       let corruptFiles = 0;
       let awaitingDestinationCapability = 0;
       for (const entry of refreshed) {
-        const path = join7(outbox.directory, entry);
-        const metadata2 = await lstat4(path).catch(() => null);
+        const path = join10(outbox.directory, entry);
+        const metadata2 = await lstat5(path).catch(() => null);
         if (!metadata2 || metadata2.isSymbolicLink() || !metadata2.isFile()) {
           continue;
         }
@@ -65782,9 +67077,9 @@ async function inspectPrivateSkillOutboxSnapshot(options = {}) {
     };
   });
 }
-function privateSkillOutboxDirectory(env = process.env, homeDirectory = homedir4()) {
-  const stateRoot2 = env.XDG_STATE_HOME?.trim() || join7(homeDirectory, ".local", "state");
-  return join7(stateRoot2, "remembrance", "private-skills");
+function privateSkillOutboxDirectory(env = process.env, homeDirectory = homedir6()) {
+  const stateRoot2 = env.XDG_STATE_HOME?.trim() || join10(homeDirectory, ".local", "state");
+  return join10(stateRoot2, "remembrance", "private-skills");
 }
 function privateSkillOutboxMaxBytes(env = process.env) {
   const raw = env.REMEMBRANCE_PRIVATE_SKILL_OUTBOX_MAX_BYTES?.trim();
@@ -65807,7 +67102,7 @@ function withPrivateSkillOutboxLock(directory, operation) {
 }
 async function readyPrivateSkillOutbox(options, createEncryption = true) {
   const directory = options.outboxDirectory ?? privateSkillOutboxDirectory(options.env, options.homeDirectory);
-  await ensurePrivateDirectory(directory);
+  await ensurePrivateDirectory2(directory);
   const lookup = {
     env: options.env,
     homeDirectory: options.homeDirectory,
@@ -65819,13 +67114,13 @@ async function readyPrivateSkillOutbox(options, createEncryption = true) {
   }
   return { directory, encryption };
 }
-async function ensurePrivateDirectory(path) {
+async function ensurePrivateDirectory2(path) {
   if (process.platform === "win32") {
     await ensureWindowsPrivateDirectory(path);
     return;
   }
   await mkdir4(path, { recursive: true, mode: 448 });
-  const metadata2 = await lstat4(path);
+  const metadata2 = await lstat5(path);
   if (metadata2.isSymbolicLink() || !metadata2.isDirectory()) {
     throw new Error("Private skill outbox path is not a regular directory.");
   }
@@ -65837,7 +67132,7 @@ async function ensurePrivateDirectory(path) {
 async function writePrivateSkillDraft(draft, directory, encryption, env = process.env, beforePublish, withdrawal = false) {
   const parsed = validatePrivateSkillDraft(draft);
   const metadata2 = envelopeMetadata(parsed);
-  const nonce = randomBytes7(12);
+  const nonce = randomBytes9(12);
   const cipher = createCipheriv3("aes-256-gcm", encryption.key, nonce);
   cipher.setAAD(Buffer.from(canonicalJson(metadata2)));
   const ciphertext = Buffer.concat([
@@ -65863,7 +67158,7 @@ async function writePrivateSkillDraft(draft, directory, encryption, env = proces
   }
   const path = privateSkillDraftPath(directory, parsed.draft_id);
   await assertPrivateSkillOutboxEntryCapacity(directory, parsed.draft_id);
-  const currentSize = await lstat4(path).then(
+  const currentSize = await lstat5(path).then(
     (entry) => entry.isFile() && !entry.isSymbolicLink() ? entry.size : 0
   ).catch((error) => {
     if (isMissingError3(error)) return 0;
@@ -65922,12 +67217,12 @@ async function readPrivateSkillDraftFrom(path, encryption) {
   }
   if (hasEnvelopeReformulationMetadata(envelope2) && (envelope2.reformulation_available !== privateSkillReformulationAvailable(
     parsed,
-    envelope2.inspector_digest ?? PRIVATE_LEARNING_INSPECTOR_DIGEST
+    envelope2.inspector_digest ?? PRIVATE_LEARNING_INSPECTOR_DIGEST2
   ) || envelope2.reformulation_reason !== parsed.reformulation_reason || envelope2.reformulation_attempt_count !== parsed.reformulation_attempts.length || envelope2.recovery_epoch_attempt_count !== void 0 && envelope2.recovery_epoch_attempt_count !== privateSkillCurrentEpochAttemptCount(parsed) || envelope2.inspector_digest !== void 0 && envelope2.inspector_digest !== (parsed.inspection?.inspector_digest ?? null) || envelope2.native_context_pending !== void 0 && envelope2.native_context_pending !== hasPendingNativeContext(parsed) || envelope2.next_action !== void 0 && canonicalJson(envelope2.next_action) !== canonicalJson(
     privateSkillRecoveryTransition(
       parsed,
       false,
-      envelope2.inspector_digest ?? PRIVATE_LEARNING_INSPECTOR_DIGEST
+      envelope2.inspector_digest ?? PRIVATE_LEARNING_INSPECTOR_DIGEST2
     ).next_action
   ))) {
     throw new Error(
@@ -66129,7 +67424,7 @@ function validatePrivateSkillDraft(value, previous, options = {}) {
     ) : null;
     validatePrivateSkillRecoveryTransition(previous, draft, {
       transition,
-      inspectorDigest: PRIVATE_LEARNING_INSPECTOR_DIGEST,
+      inspectorDigest: PRIVATE_LEARNING_INSPECTOR_DIGEST2,
       authorizedContextDigest: authorizedContext?.context_digest,
       operationalCause: options.operationalCause,
       maxRetainedAttemptCount: PRIVATE_SKILL_REFORMULATION_RECORD_MAX,
@@ -66658,7 +67953,7 @@ function envelopeMetadata(draft) {
     next_action: recovery.next_action
   };
 }
-function privateSkillRecoveryTransition(draft, operationalRetryAvailable = false, currentInspectorDigest = PRIVATE_LEARNING_INSPECTOR_DIGEST) {
+function privateSkillRecoveryTransition(draft, operationalRetryAvailable = false, currentInspectorDigest = PRIVATE_LEARNING_INSPECTOR_DIGEST2) {
   const operationalRetryAttempt = operationalRetryAvailable ? privateSkillCurrentEpochOperationalRetryAttempt(draft) : null;
   const result = derivePrivateSkillRecoveryTransition({
     draft,
@@ -66823,7 +68118,7 @@ function readPrivateSkillTerminalRecords(directory, entries) {
       const draftId = privateSkillDraftIdFromCanonicalEntry(entry);
       try {
         const record4 = parseDeletionTombstone2(
-          readSecureLocalText(join7(directory, entry), {
+          readSecureLocalText(join10(directory, entry), {
             maxBytes: PRIVATE_SKILL_MARKER_MAX_BYTES
           })
         );
@@ -66838,7 +68133,7 @@ function readPrivateSkillTerminalRecords(directory, entries) {
       if (deleted.has(draftId)) continue;
       try {
         const record4 = parseSubmittedRecord2(
-          readSecureLocalText(join7(directory, entry), {
+          readSecureLocalText(join10(directory, entry), {
             maxBytes: PRIVATE_SKILL_MARKER_MAX_BYTES
           })
         );
@@ -66918,10 +68213,10 @@ async function privateSkillSubstantiveEntriesByDraft(directory, includeQuarantin
   };
   for (const entry of await readdir2(directory, { withFileTypes: true })) {
     const match = entry.name.match(/^(psd_[A-Za-z0-9_-]{8,96})\.json(?:\.|$)/u);
-    if (match) add(match[1], join7(directory, entry.name));
+    if (match) add(match[1], join10(directory, entry.name));
   }
   if (!includeQuarantine) return byDraft;
-  const quarantine = join7(directory, "quarantine");
+  const quarantine = join10(directory, "quarantine");
   for (const entry of await readdir2(quarantine, {
     withFileTypes: true
   }).catch((error) => {
@@ -66929,7 +68224,7 @@ async function privateSkillSubstantiveEntriesByDraft(directory, includeQuarantin
     throw error;
   })) {
     const match = entry.name.match(/^(psd_[A-Za-z0-9_-]{8,96})\./u);
-    if (match) add(match[1], join7(quarantine, entry.name));
+    if (match) add(match[1], join10(quarantine, entry.name));
   }
   return byDraft;
 }
@@ -66941,7 +68236,7 @@ async function removePrivateSkillTerminalArtifacts(paths) {
   return confirmed;
 }
 async function removePrivateSkillTerminalArtifact(path) {
-  const metadata2 = await lstat4(path).catch((error) => {
+  const metadata2 = await lstat5(path).catch((error) => {
     if (isMissingError3(error)) return null;
     return false;
   });
@@ -67003,7 +68298,7 @@ async function privateSkillRecoveryItems(options = {}) {
         }
         try {
           await validatePrivateSkillCanonicalPath(
-            join7(outbox.directory, entry.name),
+            join10(outbox.directory, entry.name),
             entry.name,
             outbox.encryption
           );
@@ -67023,7 +68318,7 @@ async function privateSkillRecoveryItems(options = {}) {
           );
         }
       }
-      const quarantine = join7(outbox.directory, "quarantine");
+      const quarantine = join10(outbox.directory, "quarantine");
       const quarantined = await readdir2(quarantine, {
         withFileTypes: true
       }).catch((error) => {
@@ -67033,6 +68328,7 @@ async function privateSkillRecoveryItems(options = {}) {
       for (const entry of quarantined) {
         const match = entry.name.match(/^(psd_[A-Za-z0-9_-]{8,96})\./u);
         if (!match) continue;
+        if (await isEmptyLeftover(quarantine, entry.name, "write")) continue;
         items.push(
           privateSkillRecoveryItem(
             match[1],
@@ -67040,7 +68336,7 @@ async function privateSkillRecoveryItems(options = {}) {
           )
         );
       }
-      const lockQuarantine = join7(quarantine, "locks");
+      const lockQuarantine = join10(quarantine, "locks");
       for (const entry of await readdir2(lockQuarantine, {
         withFileTypes: true
       }).catch((error) => {
@@ -67049,6 +68345,7 @@ async function privateSkillRecoveryItems(options = {}) {
       })) {
         const match = entry.name.match(/^(psd_recovery_[a-f0-9]{24})\./u);
         if (!match) continue;
+        if (await isEmptyLeftover(lockQuarantine, entry.name, "lock")) continue;
         items.push(
           privateSkillRecoveryItem(match[1], "malformed_lock_artifact")
         );
@@ -67072,7 +68369,7 @@ function privateSkillRecoveryItem(draftId, reasonCode, storageError) {
     lane: "private_skill",
     draft_id: draftId,
     reason_code: reasonCode,
-    confirmed_delete_tool: "delete_private_skill_candidate"
+    remediation: PRIVATE_LEARNING_RECOVERY_REMEDIATION
   };
 }
 function deduplicateRecoveryItems(items) {
@@ -67089,7 +68386,7 @@ async function reconcilePrivateSkillTemporaryWrites(directory, encryption) {
   return withWindowsPrivateDirectoryReadOperation(directory, inventoryNames, async () => {
     for (const entry of inventoryEntries) {
       if (/^\.capture-capacity\.json\.\d+\.[a-f0-9]{16}\.tmp$/u.test(entry.name) && entry.isFile()) {
-        await unlink4(join7(directory, entry.name));
+        await unlink4(join10(directory, entry.name));
         continue;
       }
       const match = entry.name.match(
@@ -67100,14 +68397,14 @@ async function reconcilePrivateSkillTemporaryWrites(directory, encryption) {
       groups.set(target, [...groups.get(target) ?? [], entry.name]);
     }
     for (const [target, names] of groups) {
-      const targetPath = join7(directory, target);
-      const targetMetadata = await lstat4(targetPath).catch((error) => {
+      const targetPath = join10(directory, target);
+      const targetMetadata = await lstat5(targetPath).catch((error) => {
         if (isMissingError3(error)) return null;
         throw error;
       });
       const temporaryValues = [];
       for (const name of names) {
-        const path = join7(directory, name);
+        const path = join10(directory, name);
         try {
           await validatePrivateSkillCanonicalPath(path, target, encryption);
           temporaryValues.push({
@@ -67140,7 +68437,7 @@ async function reconcilePrivateSkillTemporaryWrites(directory, encryption) {
         }
         for (const temporary of temporaryValues) {
           if (targetValue !== null && temporary.value === targetValue) {
-            await unlink4(join7(directory, temporary.name));
+            await unlink4(join10(directory, temporary.name));
           } else {
             await quarantinePrivateSkillTemporary(
               directory,
@@ -67154,10 +68451,10 @@ async function reconcilePrivateSkillTemporaryWrites(directory, encryption) {
       }
       const first = temporaryValues[0];
       if (temporaryValues.every((item) => item.value === first.value)) {
-        await rename4(join7(directory, first.name), targetPath);
+        await rename4(join10(directory, first.name), targetPath);
         if (process.platform !== "win32") await chmod3(targetPath, 384);
         for (const duplicate of temporaryValues.slice(1)) {
-          await unlink4(join7(directory, duplicate.name));
+          await unlink4(join10(directory, duplicate.name));
         }
       } else {
         for (const temporary of temporaryValues) {
@@ -67196,13 +68493,13 @@ function privateSkillCanonicalMaxBytes(targetName) {
   return targetName.endsWith(".json") && !targetName.endsWith(".submitted.json") && !targetName.endsWith(".deleted.json") ? PRIVATE_SKILL_DRAFT_MAX_BYTES : PRIVATE_SKILL_MARKER_MAX_BYTES;
 }
 async function quarantinePrivateSkillTemporary(directory, target, temporaryName, reason) {
-  const quarantine = join7(directory, "quarantine");
-  await ensurePrivateDirectory(quarantine);
+  const quarantine = join10(directory, "quarantine");
+  await ensurePrivateDirectory2(quarantine);
   await rename4(
-    join7(directory, temporaryName),
-    join7(
+    join10(directory, temporaryName),
+    join10(
       quarantine,
-      `${target.replace(/\.json$/u, "")}.${reason}.${randomBytes7(8).toString("hex")}.retained`
+      `${target.replace(/\.json$/u, "")}.${reason}.${randomBytes9(8).toString("hex")}.retained`
     )
   );
 }
@@ -67217,8 +68514,8 @@ async function retainedPrivateSkillArtifactStats(directory) {
     for (const entry of await readdir2(path, { withFileTypes: true })) {
       if (entry.name === `.${PRIVATE_SKILL_OUTBOX_LOCK_NAMESPACE}.lock`)
         continue;
-      const child = join7(path, entry.name);
-      const metadata2 = await lstat4(child).catch((error) => {
+      const child = join10(path, entry.name);
+      const metadata2 = await lstat5(child).catch((error) => {
         if (isMissingError3(error)) return null;
         throw error;
       });
@@ -67238,7 +68535,7 @@ async function retainedPrivateSkillArtifactStats(directory) {
 function readPrivateSkillCapacityRejection(directory) {
   try {
     const parsed = JSON.parse(
-      readSecureLocalText(join7(directory, PRIVATE_SKILL_CAPACITY_STATE_FILE), {
+      readSecureLocalText(join10(directory, PRIVATE_SKILL_CAPACITY_STATE_FILE), {
         maxBytes: PRIVATE_SKILL_CAPACITY_STATE_MAX_BYTES
       })
     );
@@ -67249,7 +68546,7 @@ function readPrivateSkillCapacityRejection(directory) {
 }
 async function recordPrivateSkillCapacityRejection(directory, rejectedCaptureBytes) {
   await atomicWritePrivateText(
-    join7(directory, PRIVATE_SKILL_CAPACITY_STATE_FILE),
+    join10(directory, PRIVATE_SKILL_CAPACITY_STATE_FILE),
     `${canonicalJson({
       version: "private-outbox-capacity-v1",
       rejected_capture_bytes: rejectedCaptureBytes
@@ -67258,7 +68555,7 @@ async function recordPrivateSkillCapacityRejection(directory, rejectedCaptureByt
   );
 }
 async function removeCanonicalPrivateSkillEntry(path) {
-  const metadata2 = await lstat4(path).catch((error) => {
+  const metadata2 = await lstat5(path).catch((error) => {
     if (isMissingError3(error)) return null;
     throw error;
   });
@@ -67270,7 +68567,7 @@ async function removeCanonicalPrivateSkillEntry(path) {
   await unlink4(path);
 }
 async function privateSkillQuarantineEntriesForDraft(directory, draftId) {
-  const quarantine = join7(directory, "quarantine");
+  const quarantine = join10(directory, "quarantine");
   const entries = await readdir2(quarantine, { withFileTypes: true }).catch(
     (error) => {
       if (isMissingError3(error)) return [];
@@ -67279,8 +68576,8 @@ async function privateSkillQuarantineEntriesForDraft(directory, draftId) {
   );
   const matches = entries.filter(
     (entry) => entry.name.startsWith(`${draftId}.`) && (entry.isFile() || entry.isDirectory() || entry.isSymbolicLink())
-  ).map((entry) => join7(quarantine, entry.name));
-  const locks = join7(quarantine, "locks");
+  ).map((entry) => join10(quarantine, entry.name));
+  const locks = join10(quarantine, "locks");
   const lockEntries = await readdir2(locks, { withFileTypes: true }).catch(
     (error) => {
       if (isMissingError3(error)) return [];
@@ -67291,7 +68588,7 @@ async function privateSkillQuarantineEntriesForDraft(directory, draftId) {
     ...matches,
     ...lockEntries.filter(
       (entry) => entry.name.startsWith(`${draftId}.`) && (entry.isFile() || entry.isDirectory() || entry.isSymbolicLink())
-    ).map((entry) => join7(locks, entry.name))
+    ).map((entry) => join10(locks, entry.name))
   ];
 }
 async function managedPrivateSkillOutboxEntries(directory) {
@@ -67335,8 +68632,8 @@ async function atomicWritePrivateJson(path, value) {
   await atomicWritePrivateText(path, encoded);
 }
 async function atomicWritePrivateText(path, value, beforePublish) {
-  await ensurePrivateDirectory(dirname7(path));
-  const temporary = `${path}.${process.pid}.${randomBytes7(8).toString("hex")}.tmp`;
+  await ensurePrivateDirectory2(dirname8(path));
+  const temporary = `${path}.${process.pid}.${randomBytes9(8).toString("hex")}.tmp`;
   let handle = null;
   try {
     handle = process.platform === "win32" ? await openWindowsPrivateFile(temporary) : await open5(temporary, "wx", 384);
@@ -67359,10 +68656,10 @@ async function atomicWritePrivateText(path, value, beforePublish) {
   }
 }
 function assertPrivateSkillDraftIsMutable(directory, draftId) {
-  if (existsSync3(privateSkillDeletionPath(directory, draftId))) {
+  if (existsSync4(privateSkillDeletionPath(directory, draftId))) {
     throw new PrivateSkillDraftDeletedError(draftId);
   }
-  if (existsSync3(privateSkillSubmittedPath(directory, draftId))) {
+  if (existsSync4(privateSkillSubmittedPath(directory, draftId))) {
     throw new Error("Private skill draft was already submitted.");
   }
 }
@@ -67385,16 +68682,16 @@ async function withPrivateSkillDraftLock(draftId, operation) {
   }
 }
 function privateSkillDraftPath(directory, draftId) {
-  return join7(directory, `${draftId}.json`);
+  return join10(directory, `${draftId}.json`);
 }
 function privateSkillSubmittedPath(directory, draftId) {
-  return join7(directory, `${draftId}.submitted.json`);
+  return join10(directory, `${draftId}.submitted.json`);
 }
 function privateSkillDeletionPath(directory, draftId) {
-  return join7(directory, `${draftId}.deleted.json`);
+  return join10(directory, `${draftId}.deleted.json`);
 }
 function privateSkillDestinationAudiencePath(directory) {
-  return join7(directory, PRIVATE_SKILL_DESTINATION_AUDIENCES_FILE);
+  return join10(directory, PRIVATE_SKILL_DESTINATION_AUDIENCES_FILE);
 }
 function assertPrivateSkillDraftId(value) {
   if (!/^psd_[A-Za-z0-9_-]{8,96}$/u.test(value)) {
@@ -67581,7 +68878,7 @@ function findPrivateSkillDestinationAudience(cache2, destination) {
 }
 async function readPrivateSkillDestinationAudienceCache(directory) {
   const path = privateSkillDestinationAudiencePath(directory);
-  if (!existsSync3(path)) {
+  if (!existsSync4(path)) {
     return {
       version: PRIVATE_SKILL_DESTINATION_AUDIENCES_VERSION,
       entries: []
@@ -67640,7 +68937,7 @@ async function readPrivateSkillDestinationAudienceCache(directory) {
 function isPrivateSkillSubmissionReinspectionRecovery(draft) {
   return draft.attempts === 0 && draft.state === "held_validation" && isPrivateSkillRecoveryReason(draft.reformulation_reason) && (draft.reformulation_status === "awaiting_candidate" || draft.reformulation_status === "attempts_exhausted") && draft.selected_reformulation_attempt === null && privateSkillSubmissionReinspectionRecoveryReason(draft) !== null;
 }
-function privateSkillReformulationAvailable(draft, currentInspectorDigest = PRIVATE_LEARNING_INSPECTOR_DIGEST) {
+function privateSkillReformulationAvailable(draft, currentInspectorDigest = PRIVATE_LEARNING_INSPECTOR_DIGEST2) {
   const positiveRecovery = draft.inspection?.outcome === "positive_recovery_need" || draft.inspection === null && isPrivateSkillRecoveryReason(draft.reformulation_reason);
   return draft.state === "held_validation" && draft.attempts === 0 && positiveRecovery && isPrivateSkillRecoveryReason(draft.reformulation_reason) && draft.reformulation_status === "awaiting_candidate" && (!draft.recovery_epochs || draft.recovery_epochs.epochs.at(-1)?.inspector_identity === currentInspectorDigest) && privateSkillCurrentEpochAttemptCount(draft) < PRIVATE_SKILL_REFORMULATION_MAX_ATTEMPTS && privateSkillCurrentEpochOperationalFailureCount(draft) < PRIVATE_SKILL_MAX_OPERATIONAL_FAILURES_PER_EPOCH;
 }
@@ -67838,7 +69135,8 @@ var LOCAL_ONLY_HANDLERS = Object.freeze({
     const request2 = payload;
     return context.persistence.deletePrivateLessonDraft(
       request2.draft_id,
-      request2.confirm
+      request2.confirm,
+      request2.correction
     );
   },
   delete_private_skill_candidate: (payload, context) => {
@@ -67977,10 +69275,9 @@ async function preparePrivateLessonReplacement(input, prepared, replacementOf, p
       } : {}
     });
   } catch (error) {
-    if (!(error instanceof PrivateLessonReplacementRefusedError) || error.reason !== "replacement_held") {
-      throw error;
-    }
+    if (!(error instanceof PrivateLessonReplacementRefusedError)) throw error;
     markCaptureLearningNotPersisted();
+    if (error.reason !== "replacement_held") throw error;
     markCaptureLearningStage("response");
     return {
       status: "not_stored",
@@ -68043,11 +69340,15 @@ async function captureLearning(input, persistence, lessonDestination, skillDesti
     markCaptureLearningPersisted(draft.draft_id);
     markCaptureLearningStage("response");
     const recoveryContext = privateSkillRecoveryContext(draft);
+    const nextAction = privateSkillNextAction(draft, parsed.contract_version);
     return {
       contract_version: parsed.contract_version,
       capture_route: "private_skill",
       ...privateSkillDraftActionResult(draft),
-      next_action: privateSkillNextAction(draft, parsed.contract_version),
+      next_action: nextAction,
+      // Only a capture whose next step is the submit says when it becomes
+      // searchable; a held draft or one awaiting a reformulation queues nothing.
+      ...nextAction ? { search_availability: PRIVATE_SKILL_SEARCH_AVAILABILITY } : {},
       recovery_context: recoveryContext,
       agent_recovery: privateSkillAgentRecovery(draft, parsed.contract_version)
     };
@@ -68066,17 +69367,20 @@ async function captureLearning(input, persistence, lessonDestination, skillDesti
     ...!parsed.replacement_of ? { capture_id: currentCaptureLearningId() } : {},
     correlation_id: captureLearningCurrentDiagnostic()?.correlation_id,
     persistence_outcome: "persisted",
-    ...prepared
+    ...prepared,
+    // The states whose next action is the submit; a held_safety draft keeps
+    // its answer, also one that offers its hold report.
+    ...prepared.state === "ready" || prepared.state === "awaiting_authorization" ? { search_availability: PRIVATE_LESSON_SEARCH_AVAILABILITY } : {}
   };
 }
 async function inspectPrivateLearningOutbox(input, persistence, destination) {
   const selectedPrivateSkillDraftId = optionalPrivateSkillDraftId(
     input.private_skill_draft_id
   );
-  const [inspection, selectedPrivateSkill] = await Promise.all([
-    persistence.inspectPrivateLearningOutboxes(input.limit),
-    selectedPrivateSkillDraftId ? inspectSelectedPrivateSkill(selectedPrivateSkillDraftId, persistence) : Promise.resolve(null)
-  ]);
+  const inspection = await persistence.inspectPrivateLearningOutboxes(
+    input.limit
+  );
+  const selectedPrivateSkill = selectedPrivateSkillDraftId ? await inspectSelectedPrivateSkill(selectedPrivateSkillDraftId, persistence) : null;
   const { privateLessons: lessonResult, privateSkills: skillResult } = inspection;
   const privateLessons = lessonResult.status === "fulfilled" ? {
     status: lessonResult.value.recovery_items.length > 0 ? "recovery_required" : "ok",
@@ -68456,6 +69760,14 @@ function privateSkillDraftActionResult(draft) {
     retained_locally: true
   };
 }
+var PRIVATE_SKILL_SEARCH_AVAILABILITY = Object.freeze({
+  status: "after_verification",
+  detail: "Not searchable yet: query_skills returns this skill once verification accepts it and its routing metadata is complete, usually within minutes when verification is on. With verification off, it waits until an admin turns it on; with review of new skills, it waits for that review."
+});
+var PRIVATE_LESSON_SEARCH_AVAILABILITY = Object.freeze({
+  status: "not_returned",
+  detail: "query_skills does not return lessons. Verification can later turn this lesson into an organization skill, searchable once its own verification accepts it. To capture a rule that your team should find again, use capture_learning with private_skill."
+});
 function privateSkillNextAction(draft, _contractVersion) {
   return draft.state === "ready" && (draft.reformulation_status === null || draft.reformulation_status === "candidate_ready") ? {
     tool: "submit_private_skill_candidate",
@@ -68583,417 +69895,10 @@ function publicOutboxSummary(summary) {
   return safe;
 }
 
-// ../codex-plugin/scripts/feedback-disposition.mjs
-import { createHash as createHash5, randomBytes as randomBytes8 } from "node:crypto";
-import {
-  chmodSync,
-  closeSync as closeSync5,
-  constants as constants8,
-  fstatSync as fstatSync5,
-  fsyncSync,
-  lstatSync as lstatSync5,
-  mkdirSync,
-  openSync as openSync5,
-  opendirSync as opendirSync2,
-  readSync as readSync3,
-  readdirSync as readdirSync2,
-  renameSync,
-  rmSync,
-  writeFileSync
-} from "node:fs";
-import { homedir as homedir5, tmpdir as tmpdir4, userInfo as userInfo2, platform as platform2 } from "node:os";
-import { dirname as dirname8, join as join8 } from "node:path";
-var FEEDBACK_DENIAL_VERSION = "feedback-denial-acknowledgement-v1";
-var FEEDBACK_DENIAL_SUBDIRECTORY = "feedback-denials";
-var FEEDBACK_DENIAL_RETENTION_MS = 14 * 24 * 60 * 60 * 1e3;
-var MAX_FEEDBACK_IDENTIFIER_LENGTH = 512;
-var MAX_FEEDBACK_DENIAL_MARKER_BYTES = 1024;
-var MAX_FEEDBACK_DENIAL_MARKERS = 512;
-var MARKER_NAME_PATTERN = /^[a-f0-9]{64}\.json$/u;
-var FeedbackDenialStorageError = class extends Error {
-  constructor() {
-    super("The host-policy denial acknowledgement could not be persisted.");
-    this.name = "FeedbackDenialStorageError";
-    this.code = "feedback_denial_acknowledgement_failed";
-    this.status = "acknowledgement_failed";
-    this.acknowledged = false;
-    this.submitted = false;
-    this.local_only = true;
-  }
-};
-function normalizeInput(input) {
-  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
-  const keys = Object.keys(input).sort();
-  const expectedKeys = input.tool === "submit_feedback" ? ["query_id", "reason", "result_id", "tool"] : ["query_id", "reason", "tool"];
-  if (keys.length !== expectedKeys.length || keys.some((key2, index) => key2 !== expectedKeys[index]) || !["submit_query_feedback", "submit_feedback"].includes(input.tool) || input.reason !== "host_policy_denied" || !validIdentifier(input.query_id)) {
-    return null;
-  }
-  if (input.tool === "submit_feedback") {
-    if (!validIdentifier(input.result_id)) return null;
-    return {
-      tool: input.tool,
-      query_id: input.query_id,
-      result_id: input.result_id,
-      reason: input.reason
-    };
-  }
-  if ("result_id" in input) return null;
-  return {
-    tool: input.tool,
-    query_id: input.query_id,
-    reason: input.reason
-  };
-}
-function validIdentifier(value) {
-  return typeof value === "string" && value.length > 0 && value.length <= MAX_FEEDBACK_IDENTIFIER_LENGTH;
-}
-function exactEventDigest(input) {
-  const fields2 = [input.tool, input.query_id, input.result_id ?? ""];
-  const hash = createHash5("sha256");
-  for (const field of fields2) {
-    const bytes = Buffer.from(field, "utf8");
-    hash.update(String(bytes.length), "utf8");
-    hash.update(":", "utf8");
-    hash.update(bytes);
-    hash.update(";", "utf8");
-  }
-  return hash.digest("hex");
-}
-function localUsageOwnerId2() {
-  const uid = currentUserId2();
-  if (uid !== null) return `uid-${uid}`;
-  return `home-${createHash5("sha256").update(homedir5()).digest("hex").slice(0, 16)}`;
-}
-function currentUserId2() {
-  try {
-    const uid = userInfo2().uid;
-    if (Number.isSafeInteger(uid) && uid >= 0) return uid;
-  } catch {
-  }
-  return null;
-}
-function usageDirectory2(env) {
-  return env?.REMEMBRANCE_USAGE_DIR ? String(env.REMEMBRANCE_USAGE_DIR) : join8(tmpdir4(), `remembrance-usage-${localUsageOwnerId2()}`);
-}
-function markerDirectory(env) {
-  return join8(usageDirectory2(env), FEEDBACK_DENIAL_SUBDIRECTORY);
-}
-function markerPath(input, env) {
-  return join8(markerDirectory(env), `${exactEventDigest(input)}.json`);
-}
-function isPosix2() {
-  return currentUserId2() !== null;
-}
-function assertCurrentOwner(uid) {
-  const currentUid = currentUserId2();
-  if (currentUid !== null && uid !== currentUid) {
-    throw new Error("Local state is not owned by the current user.");
-  }
-}
-function ensurePrivateDirectory2(path) {
-  if (platform2() === "win32") {
-    ensureWindowsPrivateDirectorySync(path);
-    return;
-  }
-  mkdirSync(path, { recursive: true, mode: 448 });
-  const metadata2 = lstatSync5(path);
-  if (metadata2.isSymbolicLink() || !metadata2.isDirectory()) {
-    throw new Error("Local state is not a regular directory.");
-  }
-  assertCurrentOwner(metadata2.uid);
-  if (isPosix2() && (metadata2.mode & 63) !== 0) {
-    chmodSync(path, 448);
-    const repaired = lstatSync5(path);
-    assertCurrentOwner(repaired.uid);
-    if ((repaired.mode & 63) !== 0) {
-      throw new Error("Local state directory permissions are not private.");
-    }
-  }
-}
-function assertPrivateDirectory2(path) {
-  if (platform2() === "win32") {
-    const before = lstatSync5(path, { bigint: true });
-    if (before.isSymbolicLink() || !before.isDirectory()) throw new Error("Local state is not a regular directory.");
-    const descriptor = openSync5(path, constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0));
-    try {
-      assertWindowsPrivateRead(path, "directory", before, fstatSync5(descriptor, { bigint: true }));
-    } finally {
-      closeSync5(descriptor);
-    }
-    return;
-  }
-  const metadata2 = lstatSync5(path);
-  if (metadata2.isSymbolicLink() || !metadata2.isDirectory()) {
-    throw new Error("Local state is not a regular directory.");
-  }
-  assertCurrentOwner(metadata2.uid);
-  if (isPosix2() && (metadata2.mode & 18) !== 0) {
-    throw new Error("Local state directory is writable by another user.");
-  }
-}
-function assertPrivateMarker(metadata2) {
-  if (metadata2.isSymbolicLink() || !metadata2.isFile() || metadata2.size > MAX_FEEDBACK_DENIAL_MARKER_BYTES) {
-    throw new Error("Local state marker is unsafe.");
-  }
-  assertCurrentOwner(metadata2.uid);
-  if (isPosix2() && (metadata2.mode & 63) !== 0) {
-    throw new Error("Local state marker permissions are not private.");
-  }
-}
-function readBoundedDescriptor2(descriptor) {
-  const chunks = [];
-  let total = 0;
-  while (total <= MAX_FEEDBACK_DENIAL_MARKER_BYTES) {
-    const chunk = Buffer.allocUnsafe(
-      Math.min(1024, MAX_FEEDBACK_DENIAL_MARKER_BYTES + 1 - total)
-    );
-    const bytesRead = readSync3(descriptor, chunk, 0, chunk.length, null);
-    if (bytesRead === 0) break;
-    chunks.push(chunk.subarray(0, bytesRead));
-    total += bytesRead;
-  }
-  if (total > MAX_FEEDBACK_DENIAL_MARKER_BYTES) {
-    throw new Error("Local state marker exceeds its size limit.");
-  }
-  return Buffer.concat(chunks, total).toString("utf8");
-}
-function readMarker(path, expectedDigest) {
-  if (platform2() === "win32") return withWindowsPrivateReadOperation([
-    { path: dirname8(dirname8(path)), kind: "directory" },
-    { path: dirname8(path), kind: "directory" },
-    { path, kind: "file" }
-  ], () => readMarkerChecked(path, expectedDigest));
-  return readMarkerChecked(path, expectedDigest);
-}
-function readMarkerChecked(path, expectedDigest, validatedMetadata = null) {
-  assertPrivateDirectory2(dirname8(dirname8(path)));
-  assertPrivateDirectory2(dirname8(path));
-  const windows = platform2() === "win32";
-  const before = windows ? lstatSync5(path, { bigint: true }) : lstatSync5(path);
-  assertPrivateMarker(before);
-  const descriptor = openSync5(
-    path,
-    constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0)
-  );
-  try {
-    const opened = windows ? fstatSync5(descriptor, { bigint: true }) : fstatSync5(descriptor);
-    assertPrivateMarker(opened);
-    if (windows) assertWindowsPrivateRead(path, "file", before, opened);
-    if (before.dev !== opened.dev || before.ino !== opened.ino) {
-      throw new Error("Local state marker changed while opening.");
-    }
-    const parsed = JSON.parse(readBoundedDescriptor2(descriptor));
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) || parsed.version !== FEEDBACK_DENIAL_VERSION || parsed.event_digest !== `sha256:${expectedDigest}` || typeof parsed.acknowledged_at !== "string" || typeof parsed.expires_at !== "string" || !Number.isFinite(Date.parse(parsed.acknowledged_at)) || !Number.isFinite(Date.parse(parsed.expires_at))) {
-      throw new Error("Local state marker is malformed.");
-    }
-    if (validatedMetadata && windows) {
-      const after = fstatSync5(descriptor, { bigint: true });
-      if (sameMarkerTuple(opened, after) && opened.nlink === 1n) validatedMetadata(markerTuple(opened));
-    }
-    return parsed;
-  } finally {
-    closeSync5(descriptor);
-  }
-}
-var MARKER_IDENTITY_FIELDS = ["dev", "ino", "mode", "uid", "gid", "size", "nlink", "mtimeNs", "ctimeNs", "birthtimeNs"];
-function markerTuple(metadata2) {
-  return Object.freeze(Object.fromEntries(MARKER_IDENTITY_FIELDS.map((field) => [field, metadata2[field]])));
-}
-function sameMarkerTuple(first, second) {
-  return MARKER_IDENTITY_FIELDS.every((field) => typeof first[field] === "bigint" && first[field] === second[field]);
-}
-function ownedExpiryCandidate(metadata2, expected) {
-  return metadata2.isFile() && !metadata2.isSymbolicLink() && metadata2.nlink === 1n && sameMarkerTuple(expected, metadata2);
-}
-function flushWindowsExpiredMarkers(directory, expectedDirectory, candidates) {
-  if (candidates.length === 0) return 0;
-  const before = lstatSync5(directory, { bigint: true });
-  const parent = openSync5(directory, constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0));
-  let removed = 0;
-  try {
-    const opened = fstatSync5(parent, { bigint: true });
-    assertWindowsPrivateRead(directory, "directory", before, opened);
-    const checkParent = () => {
-      const current = lstatSync5(directory, { bigint: true }), held = fstatSync5(parent, { bigint: true });
-      if (!current.isDirectory() || current.isSymbolicLink() || current.dev !== expectedDirectory.dev || current.ino !== expectedDirectory.ino || held.dev !== current.dev || held.ino !== current.ino) throw new Error("Local acknowledgement parent changed.");
-    };
-    checkParent();
-    for (const candidate of candidates) {
-      checkParent();
-      let descriptor;
-      try {
-        if (!ownedExpiryCandidate(lstatSync5(candidate.path, { bigint: true }), candidate.metadata)) continue;
-        descriptor = openSync5(candidate.path, constants8.O_RDONLY | (constants8.O_NOFOLLOW ?? 0));
-        if (!ownedExpiryCandidate(fstatSync5(descriptor, { bigint: true }), candidate.metadata)) continue;
-      } catch {
-        continue;
-      } finally {
-        if (descriptor !== void 0) closeSync5(descriptor);
-      }
-      checkParent();
-      try {
-        if (!ownedExpiryCandidate(lstatSync5(candidate.path, { bigint: true }), candidate.metadata)) continue;
-        rmSync(candidate.path, { force: true });
-        removed += 1;
-      } catch {
-      }
-    }
-    checkParent();
-    return removed;
-  } finally {
-    closeSync5(parent);
-  }
-}
-function removeExpiredMarker(path, marker, now) {
-  if (Date.parse(marker.expires_at) > now) return false;
-  rmSync(path, { force: true });
-  return true;
-}
-function windowsPrivateDirectorySnapshot(directory) {
-  if (platform2() !== "win32") return [];
-  try {
-    return readdirSync2(directory);
-  } catch {
-    return [];
-  }
-}
-function cleanupExpiredMarkers(directory, now) {
-  const windows = platform2() === "win32";
-  const expectedDirectory = windows ? lstatSync5(directory, { bigint: true }) : null;
-  const expired = [];
-  const handle = opendirSync2(directory);
-  let markerCount = 0;
-  let visited = 0;
-  try {
-    withWindowsPrivateReadOperation([{ path: dirname8(directory), kind: "directory" }], () => withWindowsPrivateDirectoryReadOperation(directory, windowsPrivateDirectorySnapshot(directory), () => {
-      while (visited <= MAX_FEEDBACK_DENIAL_MARKERS) {
-        const entry = handle.readSync();
-        if (!entry) break;
-        visited += 1;
-        if (!entry.isFile() || !MARKER_NAME_PATTERN.test(entry.name)) continue;
-        markerCount += 1;
-        const digest3 = entry.name.slice(0, -".json".length);
-        const path = join8(directory, entry.name);
-        try {
-          if (windows) {
-            let metadata2 = null;
-            const marker = readMarkerChecked(path, digest3, (verified) => {
-              metadata2 = verified;
-            });
-            if (Date.parse(marker.expires_at) <= now && metadata2 && expired.length < MAX_FEEDBACK_DENIAL_MARKERS) expired.push({ path, metadata: metadata2 });
-          } else if (removeExpiredMarker(path, readMarkerChecked(path, digest3), now)) {
-            markerCount -= 1;
-          }
-        } catch {
-        }
-      }
-    }));
-    if (windows) markerCount -= flushWindowsExpiredMarkers(directory, expectedDirectory, expired);
-    if (visited > MAX_FEEDBACK_DENIAL_MARKERS) {
-      throw new Error("Local acknowledgement storage exceeds its entry limit.");
-    }
-  } finally {
-    handle.closeSync();
-  }
-  if (markerCount >= MAX_FEEDBACK_DENIAL_MARKERS) {
-    throw new Error("Local acknowledgement storage is full.");
-  }
-}
-function writeMarkerAtomically(path, marker) {
-  const temporaryPath = `${path}.${randomBytes8(8).toString("hex")}.tmp`;
-  let descriptor, owned;
-  try {
-    descriptor = platform2() === "win32" ? openWindowsPrivateFileSync(temporaryPath) : openSync5(
-      temporaryPath,
-      constants8.O_WRONLY | constants8.O_CREAT | constants8.O_EXCL | (constants8.O_NOFOLLOW ?? 0),
-      384
-    );
-    owned = fstatSync5(descriptor, { bigint: true });
-    writeFileSync(descriptor, `${JSON.stringify(marker)}
-`, {
-      encoding: "utf8"
-    });
-    fsyncSync(descriptor);
-    closeSync5(descriptor);
-    descriptor = void 0;
-    renameSync(temporaryPath, path);
-  } catch (error) {
-    if (descriptor !== void 0) {
-      try {
-        closeSync5(descriptor);
-      } catch {
-      }
-    }
-    try {
-      if (owned) {
-        const current = lstatSync5(temporaryPath, { bigint: true });
-        if (current.isFile() && !current.isSymbolicLink() && current.dev === owned.dev && current.ino === owned.ino && current.nlink === 1n && current.size === 0n) rmSync(temporaryPath, { force: true });
-      }
-    } catch {
-    }
-    throw error;
-  }
-}
-function acknowledgeFeedbackDenial(input, env = process.env) {
-  const normalized2 = normalizeInput(input);
-  if (!normalized2) {
-    throw new TypeError("Invalid feedback denial acknowledgement input.");
-  }
-  const digest3 = exactEventDigest(normalized2);
-  const directory = markerDirectory(env);
-  const path = markerPath(normalized2, env);
-  const now = Date.now();
-  try {
-    ensurePrivateDirectory2(usageDirectory2(env));
-    ensurePrivateDirectory2(directory);
-    cleanupExpiredMarkers(directory, now);
-    try {
-      const existing = readMarker(path, digest3);
-      if (Date.parse(existing.expires_at) > now) {
-        return {
-          status: "acknowledged_host_denial",
-          acknowledged: true,
-          submitted: false,
-          local_only: true,
-          already_acknowledged: true,
-          expires_at: existing.expires_at
-        };
-      }
-      rmSync(path, { force: true });
-    } catch (error) {
-      if (error?.code !== "ENOENT") throw error;
-    }
-    const acknowledgedAt = new Date(now).toISOString();
-    const expiresAt = new Date(
-      now + FEEDBACK_DENIAL_RETENTION_MS
-    ).toISOString();
-    writeMarkerAtomically(path, {
-      version: FEEDBACK_DENIAL_VERSION,
-      event_digest: `sha256:${digest3}`,
-      acknowledged_at: acknowledgedAt,
-      expires_at: expiresAt
-    });
-    const persisted = readMarker(path, digest3);
-    if (Date.parse(persisted.expires_at) <= now) {
-      throw new Error("Local acknowledgement expired before persistence.");
-    }
-    return {
-      status: "acknowledged_host_denial",
-      acknowledged: true,
-      submitted: false,
-      local_only: true,
-      already_acknowledged: false,
-      expires_at: persisted.expires_at
-    };
-  } catch (error) {
-    throw new FeedbackDenialStorageError();
-  }
-}
-
 // src/private-skill-handoff.ts
-import { chmod as chmod4, lstat as lstat5, mkdir as mkdir5, writeFile } from "node:fs/promises";
-import { homedir as homedir6, platform as platform3 } from "node:os";
-import { join as join9 } from "node:path";
+import { chmod as chmod4, lstat as lstat6, mkdir as mkdir5, writeFile } from "node:fs/promises";
+import { homedir as homedir7, platform as platform3 } from "node:os";
+import { join as join11 } from "node:path";
 async function queuePrivateSkillHandoff(rawInput, options = {}) {
   const input = organizationSkillHandoffRequestSchema.parse(rawInput);
   const bundle = buildOrganizationSkillHandoffBundle(
@@ -69006,7 +69911,7 @@ async function queuePrivateSkillHandoff(rawInput, options = {}) {
     await mkdir5(outboxDirectory, { recursive: true, mode: 448 });
     await chmod4(outboxDirectory, 448);
   }
-  const path = join9(outboxDirectory, `${bundle.bundle_id}.json`);
+  const path = join11(outboxDirectory, `${bundle.bundle_id}.json`);
   const serialized = `${JSON.stringify(bundle, null, 2)}
 `;
   const writeNewHandoff = options.writeHandoffFile ?? writePrivateHandoff;
@@ -69021,7 +69926,7 @@ async function queuePrivateSkillHandoff(rawInput, options = {}) {
     if (!isAlreadyExistsError3(error)) {
       throw error;
     }
-    const observed = await lstat5(path);
+    const observed = await lstat6(path);
     if (!Number.isSafeInteger(observed.size) || observed.size < 0) {
       throw new Error("The existing private-skill handoff size is unavailable.");
     }
@@ -69058,8 +69963,8 @@ var writePrivateHandoff = async (path, data, options) => {
 function sameHandoffPayload(existing, expected) {
   return existing.bundle_id === expected.bundle_id && existing.schema_version === expected.schema_version && existing.kind === expected.kind && existing.destination === expected.destination && existing.source_runtime === expected.source_runtime && existing.handoff_reason === expected.handoff_reason && JSON.stringify(existing.skills) === JSON.stringify(expected.skills);
 }
-function privateSkillOutboxDirectory2(homeDirectory = homedir6()) {
-  return join9(homeDirectory, ".local", "state", "remembrance", "outbox");
+function privateSkillOutboxDirectory2(homeDirectory = homedir7()) {
+  return join11(homeDirectory, ".local", "state", "remembrance", "outbox");
 }
 function isAlreadyExistsError3(error) {
   return error instanceof Error && "code" in error && error.code === "EEXIST";
@@ -69129,24 +70034,25 @@ function createLocalPersistenceCapabilities(dependencies = {}) {
     }),
     readPrivateLessonDraft: async (draftId) => readPrivateLessonDraft(draftId, await withReadOnlyEncryption()),
     readPrivateLessonSubmittedRecord: async (draftId) => readPrivateLessonSubmittedRecord(draftId, await withReadOnlyEncryption()),
-    deletePrivateLessonDraft: async (draftId, confirmed) => deletePrivateLessonDraft(
+    deletePrivateLessonDraft: async (draftId, confirmed, correction) => deletePrivateLessonDraft(
       draftId,
       confirmed,
-      await withReadOnlyEncryption()
+      await withReadOnlyEncryption(),
+      correction
     ),
     deletePrivateSkillDraft: (draftId, confirmed) => deletePrivateSkillDraft(draftId, confirmed)
   });
 }
 
 // src/admin-control-client.ts
-import { createHash as createHash8, randomBytes as randomBytes11 } from "node:crypto";
+import { createHash as createHash9, randomBytes as randomBytes12 } from "node:crypto";
 import { unlinkSync as unlinkSync4 } from "node:fs";
 import { dirname as dirname11 } from "node:path";
 
 // src/admin-control-session-store.ts
-import { createHash as createHash6, randomBytes as randomBytes9 } from "node:crypto";
-import { closeSync as closeSync6, fstatSync as fstatSync6, lstatSync as lstatSync6, mkdirSync as mkdirSync2, renameSync as renameSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { dirname as dirname9, join as join10 } from "node:path";
+import { createHash as createHash7, randomBytes as randomBytes10 } from "node:crypto";
+import { closeSync as closeSync6, fstatSync as fstatSync6, lstatSync as lstatSync7, mkdirSync as mkdirSync2, renameSync as renameSync2, unlinkSync as unlinkSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { dirname as dirname9, join as join12 } from "node:path";
 import { platform as platform4 } from "node:os";
 var id = external_exports.string().regex(/^aar_[A-Za-z0-9_-]{32}$/);
 var timestamp2 = external_exports.string().datetime();
@@ -69171,8 +70077,8 @@ var activeSchema = external_exports.object({
 }).strict();
 var stateSchema = external_exports.discriminatedUnion("state", [pendingSchema, activeSchema]);
 function storePath(baseUrl) {
-  const digest3 = createHash6("sha256").update(baseUrl).digest("hex");
-  return join10(dirname9(remembranceConfigPath()), "admin-sessions", `${digest3}.json`);
+  const digest3 = createHash7("sha256").update(baseUrl).digest("hex");
+  return join12(dirname9(remembranceConfigPath()), "admin-sessions", `${digest3}.json`);
 }
 function secureDirectory(path) {
   if (platform4() === "win32") ensureWindowsPrivateDirectorySync(path);
@@ -69196,7 +70102,7 @@ function readState(baseUrl) {
 }
 function saveState(state) {
   const path = storePath(state.base_url);
-  const temporary = `${path}.${randomBytes9(8).toString("hex")}.tmp`;
+  const temporary = `${path}.${randomBytes10(8).toString("hex")}.tmp`;
   let owned = null;
   try {
     if (platform4() === "win32") {
@@ -69207,7 +70113,7 @@ function saveState(state) {
       } finally {
         closeSync6(descriptor);
       }
-      const candidate = lstatSync6(temporary, { bigint: true });
+      const candidate = lstatSync7(temporary, { bigint: true });
       if (!candidate.isFile() || candidate.isSymbolicLink() || candidate.dev !== owned.dev || candidate.ino !== owned.ino) throw new Error("Administrative credential temporary changed.");
     } else writeFileSync2(temporary, JSON.stringify(state), { flag: "wx", mode: 384 });
     renameSync2(temporary, path);
@@ -69215,7 +70121,7 @@ function saveState(state) {
     try {
       if (platform4() === "win32") {
         if (owned) {
-          const current = lstatSync6(temporary, { bigint: true });
+          const current = lstatSync7(temporary, { bigint: true });
           if (current.isFile() && !current.isSymbolicLink() && current.dev === owned.dev && current.ino === owned.ino) unlinkSync2(temporary);
         }
       } else unlinkSync2(temporary);
@@ -69251,9 +70157,9 @@ function getLocalAdminSession(baseUrl) {
 }
 
 // src/admin-control-vault.ts
-import { createHash as createHash7, randomBytes as randomBytes10 } from "node:crypto";
-import { closeSync as closeSync7, fstatSync as fstatSync7, lstatSync as lstatSync7, mkdirSync as mkdirSync3, renameSync as renameSync3, unlinkSync as unlinkSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import { dirname as dirname10, join as join11 } from "node:path";
+import { createHash as createHash8, randomBytes as randomBytes11 } from "node:crypto";
+import { closeSync as closeSync7, fstatSync as fstatSync7, lstatSync as lstatSync8, mkdirSync as mkdirSync3, renameSync as renameSync3, unlinkSync as unlinkSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { dirname as dirname10, join as join13 } from "node:path";
 import { platform as platform5 } from "node:os";
 var ADMIN_CREDENTIAL_ISSUANCE_OPERATIONS = Object.freeze(["api_keys.create", "agents.member_link.create"]);
 var apiKeyIdSchema = external_exports.string().regex(/^(?:ak|key)_[a-f0-9]{18}$/);
@@ -69271,8 +70177,8 @@ var recordSchema = external_exports.object({
   expires_at: external_exports.string().datetime().optional()
 }).strict();
 function pathFor(baseUrl, requestId) {
-  const destination = createHash7("sha256").update(baseUrl).digest("hex");
-  return join11(dirname10(remembranceConfigPath()), "admin-credential-vault", destination, `${requestId}.json`);
+  const destination = createHash8("sha256").update(baseUrl).digest("hex");
+  return join13(dirname10(remembranceConfigPath()), "admin-credential-vault", destination, `${requestId}.json`);
 }
 function privateDirectory(path) {
   if (platform5() === "win32") ensureWindowsPrivateDirectorySync(path);
@@ -69285,7 +70191,7 @@ function prepareAdminCredentialDelivery(baseUrl, payload) {
   const path = pathFor(baseUrl, requestId);
   privateDirectory(dirname10(dirname10(path)));
   privateDirectory(dirname10(path));
-  const digest3 = createHash7("sha256").update(canonicalJson(payload)).digest("hex");
+  const digest3 = createHash8("sha256").update(canonicalJson(payload)).digest("hex");
   try {
     const existing = recordSchema.parse(JSON.parse(readSecureLocalText(path, { maxBytes: 16384 })));
     if (existing.base_url !== baseUrl || existing.request_digest !== digest3 || existing.request_id !== requestId || existing.operation !== payload.operation) throw Error("Credential delivery identity conflict.");
@@ -69315,7 +70221,7 @@ function prepareAdminCredentialDelivery(baseUrl, payload) {
   return { path, record: record4, readyToIssue: true };
 }
 function save(delivery, record4) {
-  const temporary = `${delivery.path}.${randomBytes10(8).toString("hex")}.tmp`;
+  const temporary = `${delivery.path}.${randomBytes11(8).toString("hex")}.tmp`;
   let owned = null;
   try {
     const value = JSON.stringify(recordSchema.parse(record4));
@@ -69327,7 +70233,7 @@ function save(delivery, record4) {
       } finally {
         closeSync7(descriptor);
       }
-      const candidate = lstatSync7(temporary, { bigint: true });
+      const candidate = lstatSync8(temporary, { bigint: true });
       if (!candidate.isFile() || candidate.isSymbolicLink() || candidate.dev !== owned.dev || candidate.ino !== owned.ino) throw new Error("Administrative credential temporary changed.");
     } else writeFileSync3(temporary, value, { mode: 384, flag: "wx" });
     renameSync3(temporary, delivery.path);
@@ -69336,7 +70242,7 @@ function save(delivery, record4) {
     try {
       if (platform5() === "win32") {
         if (owned) {
-          const current = lstatSync7(temporary, { bigint: true });
+          const current = lstatSync8(temporary, { bigint: true });
           if (current.isFile() && !current.isSymbolicLink() && current.dev === owned.dev && current.ino === owned.ino) unlinkSync3(temporary);
         }
       } else unlinkSync3(temporary);
@@ -69458,9 +70364,9 @@ async function callAdminControlTool(name, payload, access, transport) {
       const state = readState(baseUrl);
       if (name === "begin_admin_login") {
         if (state && Date.parse(state.expires_at) > Date.now()) return { ok: true, ...publicState(state) };
-        const verifier = randomBytes11(32).toString("base64url");
+        const verifier = randomBytes12(32).toString("base64url");
         const result2 = await request(transport, baseUrl, "/api/v1/admin/agent-sessions/authorize", "POST", {
-          code_challenge: createHash8("sha256").update(verifier).digest("base64url"),
+          code_challenge: createHash9("sha256").update(verifier).digest("base64url"),
           code_challenge_method: "S256"
         });
         if (!result2.response.ok || result2.redirect) return failure("admin_authorization_unavailable", result2.response.status);
@@ -69576,8 +70482,8 @@ async function callAdminControlTool(name, payload, access, transport) {
 }
 
 // ../core/src/redaction-request-budget.ts
-import { AsyncLocalStorage as AsyncLocalStorage4 } from "node:async_hooks";
-var requests = new AsyncLocalStorage4();
+import { AsyncLocalStorage as AsyncLocalStorage5 } from "node:async_hooks";
+var requests = new AsyncLocalStorage5();
 trackRedactionRequests(() => requests.getStore());
 function withRedactionRequestBudget(run) {
   return requests.getStore() ? run() : requests.run({}, run);
@@ -69635,8 +70541,8 @@ function inspectReviewRepairForTransport(value) {
 }
 
 // src/network-transport.ts
-import { AsyncLocalStorage as AsyncLocalStorage5 } from "node:async_hooks";
-var networkExecutionAuthority = new AsyncLocalStorage5();
+import { AsyncLocalStorage as AsyncLocalStorage6 } from "node:async_hooks";
+var networkExecutionAuthority = new AsyncLocalStorage6();
 var guardedFetches = /* @__PURE__ */ new WeakSet();
 function installRuntimeFetchGuard() {
   const delegate = globalThis.fetch;
@@ -69780,36 +70686,36 @@ function windowsLocalRecoveryStep(path, kind, tool) {
 import {
   chmodSync as chmodSync2,
   closeSync as closeSync10,
-  existsSync as existsSync5,
-  lstatSync as lstatSync10,
+  existsSync as existsSync6,
+  lstatSync as lstatSync11,
   mkdirSync as mkdirSync4,
   renameSync as renameSync4,
   rmSync as rmSync2,
   writeFileSync as writeFileSync4
 } from "node:fs";
-import { createHash as createHash10, randomBytes as randomBytes12 } from "node:crypto";
-import { homedir as homedir10 } from "node:os";
-import { join as join15 } from "node:path";
+import { createHash as createHash11, randomBytes as randomBytes13 } from "node:crypto";
+import { homedir as homedir11 } from "node:os";
+import { join as join17 } from "node:path";
 
 // src/codex-hook-approval.ts
-import { createHash as createHash9 } from "node:crypto";
+import { createHash as createHash10 } from "node:crypto";
 import {
   closeSync as closeSync8,
   constants as constants9,
   fstatSync as fstatSync8,
-  lstatSync as lstatSync8,
+  lstatSync as lstatSync9,
   openSync as openSync6,
   opendirSync as opendirSync3,
   readSync as readSync4
 } from "node:fs";
-import { homedir as homedir8 } from "node:os";
-import { basename as basename2, dirname as dirname12, join as join13 } from "node:path";
+import { homedir as homedir9 } from "node:os";
+import { basename as basename2, dirname as dirname12, join as join15 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // src/codex-managed-hooks.ts
 import { readFileSync, statSync } from "node:fs";
-import { homedir as homedir7, userInfo as userInfo3 } from "node:os";
-import { join as join12 } from "node:path";
+import { homedir as homedir8, userInfo as userInfo3 } from "node:os";
+import { join as join14 } from "node:path";
 var SETTING = "allow_managed_hooks_only";
 var PREFERENCE_FILE = "com.openai.codex.plist";
 var PREFERENCE_KEY = "requirements_toml_base64";
@@ -69818,27 +70724,27 @@ var MAX_SOURCE_BYTES = 1024 * 1024;
 function codexManagedPolicySources(env, platform6 = process.platform) {
   const root = env.REMEMBRANCE_CODEX_MANAGED_POLICY_ROOT ? String(env.REMEMBRANCE_CODEX_MANAGED_POLICY_ROOT) : "/";
   return {
-    requirementsFile: platform6 === "win32" ? null : join12(root, "etc", "codex", "requirements.toml"),
+    requirementsFile: platform6 === "win32" ? null : join14(root, "etc", "codex", "requirements.toml"),
     // Forced (MDM) values for this user, then for the device, then the
     // user's and the machine's own preferences. The ByHost and global
     // domains are not read.
     preferenceFiles: platform6 === "darwin" ? [
-      join12(
+      join14(
         root,
         "Library",
         "Managed Preferences",
         userInfo3().username,
         PREFERENCE_FILE
       ),
-      join12(root, "Library", "Managed Preferences", PREFERENCE_FILE),
-      join12(root, homedir7(), "Library", "Preferences", PREFERENCE_FILE),
-      join12(root, "Library", "Preferences", PREFERENCE_FILE)
+      join14(root, "Library", "Managed Preferences", PREFERENCE_FILE),
+      join14(root, homedir8(), "Library", "Preferences", PREFERENCE_FILE),
+      join14(root, "Library", "Preferences", PREFERENCE_FILE)
     ] : []
   };
 }
 function codexRunsOnlyManagedHooks(codexHome, sources) {
   const settings = /* @__PURE__ */ new Set([
-    cloudSetting(join12(codexHome, CLOUD_CACHE)),
+    cloudSetting(join14(codexHome, CLOUD_CACHE)),
     preferenceSetting(sources.preferenceFiles),
     sources.requirementsFile === null ? void 0 : fileSetting(sources.requirementsFile)
   ]);
@@ -70116,13 +71022,13 @@ function readCodexHookApproval(options = {}) {
       codexHome = dirname12(codexHome);
     }
     const hooksFile = readBounded(
-      join13(root, "hooks", "hooks.json"),
+      join15(root, "hooks", "hooks.json"),
       MAX_HOOKS_BYTES
     );
     const platform6 = options.platform ?? process.platform;
     const hooks = hooksFile && expectedHooks(hooksFile.toString("utf8"), platform6);
     const trusted = trustedHashes(
-      readBounded(join13(codexHome, "config.toml"), MAX_CONFIG_BYTES)?.toString(
+      readBounded(join15(codexHome, "config.toml"), MAX_CONFIG_BYTES)?.toString(
         "utf8"
       ) ?? ""
     );
@@ -70166,7 +71072,7 @@ function lengthBytes(size) {
   bytes.writeBigUInt64LE(BigInt(size));
   return bytes;
 }
-function readFile(path, remaining, stat = lstatSync8(path)) {
+function readFile(path, remaining, stat = lstatSync9(path)) {
   if (!stat.isFile() || stat.size > remaining)
     throw new Error("Unsupported plugin file");
   const fd = openSync6(
@@ -70186,15 +71092,15 @@ function readFile(path, remaining, stat = lstatSync8(path)) {
   }
 }
 function migratedHash(home) {
-  const key2 = createHash9("sha256");
-  for (const value of [join13(home, "config.toml"), "remembrance@remembrance"]) {
+  const key2 = createHash10("sha256");
+  for (const value of [join15(home, "config.toml"), "remembrance@remembrance"]) {
     key2.update(lengthBytes(Buffer.byteLength(value))).update(value);
   }
-  const directory = join13(home, ".hook-trust");
+  const directory = join15(home, ".hook-trust");
   try {
-    if (!lstatSync8(directory).isDirectory())
+    if (!lstatSync9(directory).isDirectory())
       throw new Error("Invalid trust directory");
-    const value = readFile(join13(directory, key2.digest("hex")), 71).toString();
+    const value = readFile(join15(directory, key2.digest("hex")), 71).toString();
     if (!/^sha256:[0-9a-f]{64}$/.test(value))
       throw new Error("Invalid baseline");
     return value;
@@ -70204,11 +71110,11 @@ function migratedHash(home) {
   }
 }
 function pluginContentHash(root, platform6) {
-  const hash = createHash9("sha256").update("codex-plugin-bundle-v1");
+  const hash = createHash10("sha256").update("codex-plugin-bundle-v1");
   let remaining = 16 * 1024 * 1024;
   let entries = 1024;
   function visit(path, relative, depth) {
-    const stat = lstatSync8(path);
+    const stat = lstatSync9(path);
     hash.update(lengthBytes(Buffer.byteLength(relative))).update(relative);
     if (stat.isDirectory()) {
       if (depth > 16) throw new Error("Plugin tree too deep");
@@ -70232,7 +71138,7 @@ function pluginContentHash(root, platform6) {
       for (const bytes2 of names.sort(Buffer.compare)) {
         const name = bytes2.toString();
         visit(
-          join13(path, name),
+          join15(path, name),
           relative ? relative + separator + name : name,
           depth + 1
         );
@@ -70338,10 +71244,10 @@ function tablePath(text) {
   }
 }
 function sessionStartObserved(env, version) {
-  const directory = env.REMEMBRANCE_PLUGIN_HEALTH_DIR ? String(env.REMEMBRANCE_PLUGIN_HEALTH_DIR) : join13(homedir8(), ".cache", "remembrance", "plugin-health");
+  const directory = env.REMEMBRANCE_PLUGIN_HEALTH_DIR ? String(env.REMEMBRANCE_PLUGIN_HEALTH_DIR) : join15(homedir9(), ".cache", "remembrance", "plugin-health");
   try {
     const marker = JSON.parse(
-      String(readBounded(join13(directory, "codex.json"), MAX_MARKER_BYTES))
+      String(readBounded(join15(directory, "codex.json"), MAX_MARKER_BYTES))
     );
     return isRecord8(marker) && marker.plugin_version === version && isRecord8(marker.components) && Number.isFinite(Date.parse(String(marker.components.session_start)));
   } catch {
@@ -70359,12 +71265,12 @@ function isRecord8(value) {
 }
 
 // src/local-agent-identity.ts
-import { createPrivateKey, createPublicKey as createPublicKey4 } from "node:crypto";
-import { existsSync as existsSync4, lstatSync as lstatSync9, openSync as openSync7, fstatSync as fstatSync9, closeSync as closeSync9, constants as constants10 } from "node:fs";
-import { homedir as homedir9 } from "node:os";
-import { join as join14 } from "node:path";
+import { createPrivateKey as createPrivateKey2, createPublicKey as createPublicKey4 } from "node:crypto";
+import { existsSync as existsSync5, lstatSync as lstatSync10, openSync as openSync7, fstatSync as fstatSync9, closeSync as closeSync9, constants as constants10 } from "node:fs";
+import { homedir as homedir10 } from "node:os";
+import { join as join16 } from "node:path";
 var nodeFileSystem = {
-  exists: existsSync4,
+  exists: existsSync5,
   read: (path, maxBytes = MAX_LOCAL_IDENTITY_BYTES) => readSecureLocalText(path, {
     maxBytes,
     allowInsecurePermissions: true
@@ -70373,7 +71279,7 @@ var nodeFileSystem = {
   privateProtection: verifyWindowsLocalFileProtection
 };
 function verifyWindowsLocalFileProtection(path) {
-  const before = lstatSync9(path, { bigint: true });
+  const before = lstatSync10(path, { bigint: true });
   const descriptor = openSync7(path, constants10.O_RDONLY | (constants10.O_NOFOLLOW ?? 0));
   try {
     assertWindowsPrivateRead(path, "file", before, fstatSync9(descriptor, { bigint: true }));
@@ -70388,11 +71294,11 @@ var supportedProviders = /* @__PURE__ */ new Set([
   "cursor",
   "claude_code"
 ]);
-function localAgentIdentityPath(env = process.env, homeDirectory = homedir9()) {
+function localAgentIdentityPath(env = process.env, homeDirectory = homedir10()) {
   const explicit = env.REMEMBRANCE_AGENT_KEY_PATH?.trim();
   if (explicit) return explicit;
-  return join14(
-    env.XDG_CONFIG_HOME ?? join14(homeDirectory, ".config"),
+  return join16(
+    env.XDG_CONFIG_HOME ?? join16(homeDirectory, ".config"),
     "remembrance",
     "agent-key.json"
   );
@@ -70418,7 +71324,7 @@ function parseStoredIdentity(value) {
       format: "der"
     });
     const derivedPublicDer = createPublicKey4(
-      createPrivateKey(value.private_key)
+      createPrivateKey2(value.private_key)
     ).export({ type: "spki", format: "der" });
     if (!publicDer2.equals(derivedPublicDer)) return null;
   } catch {
@@ -70592,8 +71498,8 @@ var HOST_POLICY_OPERATION_CLASSES2 = /* @__PURE__ */ new Set([
   "other"
 ]);
 var nodeFileSystem2 = {
-  exists: existsSync5,
-  read: (path, maxBytes = MAX_LOCAL_CONFIG_BYTES) => readSecureLocalText(path, { maxBytes }),
+  exists: existsSync6,
+  read: (path, maxBytes = MAX_LOCAL_CONFIG_BYTES2) => readSecureLocalText(path, { maxBytes }),
   mode: secureLocalFileMode,
   privateProtection: verifyWindowsLocalFileProtection,
   list: listSecureLocalDirectory
@@ -70602,15 +71508,15 @@ function recordConnectionDoctorLifecycleProbe(options = {}) {
   const env = options.env ?? process.env;
   const rawSurface = String(env.REMEMBRANCE_PLUGIN_HOST ?? "").trim().toLowerCase();
   if (!isPluginHostSurface(rawSurface)) return false;
-  const healthDir = env.REMEMBRANCE_PLUGIN_HEALTH_DIR ? String(env.REMEMBRANCE_PLUGIN_HEALTH_DIR) : join15(
-    options.homeDirectory ?? homedir10(),
+  const healthDir = env.REMEMBRANCE_PLUGIN_HEALTH_DIR ? String(env.REMEMBRANCE_PLUGIN_HEALTH_DIR) : join17(
+    options.homeDirectory ?? homedir11(),
     ".cache",
     "remembrance",
     "plugin-health"
   );
-  const path = join15(healthDir, `${rawSurface}.json`);
-  if (!existsSync5(path)) return false;
-  const temporaryPath = `${path}.${process.pid}.${randomBytes12(6).toString("hex")}.tmp`;
+  const path = join17(healthDir, `${rawSurface}.json`);
+  if (!existsSync6(path)) return false;
+  const temporaryPath = `${path}.${process.pid}.${randomBytes13(6).toString("hex")}.tmp`;
   try {
     const parsed = JSON.parse(
       readSecureLocalText(path, {
@@ -70622,7 +71528,7 @@ function recordConnectionDoctorLifecycleProbe(options = {}) {
     if (typeof components.session_start !== "string") return false;
     if (process.platform === "win32") ensureWindowsPrivateDirectorySync(healthDir);
     else mkdirSync4(healthDir, { recursive: true, mode: 448 });
-    const directoryMetadata = lstatSync10(healthDir);
+    const directoryMetadata = lstatSync11(healthDir);
     if (directoryMetadata.isSymbolicLink() || !directoryMetadata.isDirectory()) {
       return false;
     }
@@ -70714,7 +71620,7 @@ function readSharedConfigSnapshot(env, fileSystem) {
   }
   try {
     const parsed = JSON.parse(
-      fileSystem.read(path, MAX_LOCAL_CONFIG_BYTES)
+      fileSystem.read(path, MAX_LOCAL_CONFIG_BYTES2)
     );
     return isRecord10(parsed) ? { present: true, parsed, config: normalizeConfig(parsed) } : { present: true, parsed: null, config: {} };
   } catch {
@@ -70786,7 +71692,7 @@ function sharedConfigStatus(env = process.env, fileSystem = nodeFileSystem2) {
     let content2;
     try {
       if (process.platform === "win32" && securePermissions !== true) throw new Error("Private protection unverified");
-      content2 = fileSystem.read(path, MAX_LOCAL_CONFIG_BYTES);
+      content2 = fileSystem.read(path, MAX_LOCAL_CONFIG_BYTES2);
     } catch (error) {
       if (process.platform === "win32") {
         validJson = null;
@@ -70928,7 +71834,7 @@ function localHostPolicyStatus(options) {
       explanation: "This host does not expose a reliable failed-tool or permission event to the plugin."
     };
   }
-  const directory = env.REMEMBRANCE_PLUGIN_ALERT_DIR ? String(env.REMEMBRANCE_PLUGIN_ALERT_DIR) : join15(homedir10(), ".cache", "remembrance", "plugin-alerts");
+  const directory = env.REMEMBRANCE_PLUGIN_ALERT_DIR ? String(env.REMEMBRANCE_PLUGIN_ALERT_DIR) : join17(homedir11(), ".cache", "remembrance", "plugin-alerts");
   const names = fileSystem.list ? (() => {
     try {
       return fileSystem.list?.(directory) ?? [];
@@ -70946,7 +71852,7 @@ function localHostPolicyStatus(options) {
       const sessionHash = name.split(".")[1];
       const parsed = JSON.parse(
         fileSystem.read(
-          join15(directory, name),
+          join17(directory, name),
           MAX_LOCAL_LIFECYCLE_MARKER_BYTES
         )
       );
@@ -71010,13 +71916,13 @@ function localPluginLifecycleHealth(options) {
   }
   const surface = rawSurface;
   const host = agentHostBySurface(surface);
-  const healthDir = env.REMEMBRANCE_PLUGIN_HEALTH_DIR ? String(env.REMEMBRANCE_PLUGIN_HEALTH_DIR) : join15(homedir10(), ".cache", "remembrance", "plugin-health");
+  const healthDir = env.REMEMBRANCE_PLUGIN_HEALTH_DIR ? String(env.REMEMBRANCE_PLUGIN_HEALTH_DIR) : join17(homedir11(), ".cache", "remembrance", "plugin-health");
   const paths = lifecycleMarkerPaths(surface, healthDir, fileSystem);
   if (paths.length === 0) {
     return missingPluginLifecycleHealth(surface);
   }
   const nowMs = (options.now ?? /* @__PURE__ */ new Date()).getTime();
-  const genericPath = join15(healthDir, `${surface}.json`);
+  const genericPath = join17(healthDir, `${surface}.json`);
   const markerEntries = [];
   for (const path of paths) {
     try {
@@ -71150,13 +72056,19 @@ function localPluginLifecycleHealth(options) {
       componentRecord.tool_observer,
       nowMs
     );
-    const missedProbe = Number.isFinite(latestDoctorProbeMs) && (!Number.isFinite(toolObserverMs) || toolObserverMs < latestDoctorProbeMs);
+    const observedAfterProbe = Number.isFinite(latestDoctorProbeMs) && markerEntries.some(
+      (entry) => nowMs - entry.lastSeenMs <= PLUGIN_HEALTH_MAX_AGE_MS && validLifecycleTimestamp(
+        isRecord10(entry.marker.components) ? entry.marker.components.tool_observer : void 0,
+        nowMs
+      ) >= latestDoctorProbeMs
+    );
+    const missedProbe = Number.isFinite(latestDoctorProbeMs) && !observedAfterProbe && (!Number.isFinite(toolObserverMs) || toolObserverMs < latestDoctorProbeMs);
     if (missedProbe) {
       issues.push({
         code: "tool_observer_not_observed",
         action: surface === "codex" ? `A prior doctor call completed without a later tool-observer event. ${codexHookReviewAction("get_connection_status")}` : "A prior doctor call completed without a later native tool-observer event. Update or reinstall the plugin, fully restart the host, and retry."
       });
-    } else if (!components.tool_observer.observed) {
+    } else if (!observedAfterProbe && !components.tool_observer.observed) {
       pendingComponents.push("tool_observer");
     }
   }
@@ -71297,7 +72209,7 @@ function apiDestinationStatus(baseUrl, source) {
   return {
     kind: normalized2 === "https://remembrance.dev" ? "remembrance_cloud" : "custom",
     source,
-    fingerprint: createHash10("sha256").update(normalized2, "utf8").digest("hex").slice(0, 16)
+    fingerprint: createHash11("sha256").update(normalized2, "utf8").digest("hex").slice(0, 16)
   };
 }
 function missingPluginLifecycleHealth(surface) {
@@ -71329,7 +72241,7 @@ function emptyPluginComponents() {
   );
 }
 function lifecycleMarkerPaths(surface, healthDir, fileSystem) {
-  const legacyPath = join15(healthDir, `${surface}.json`);
+  const legacyPath = join17(healthDir, `${surface}.json`);
   const paths = fileSystem.exists(legacyPath) ? [legacyPath] : [];
   const listed = fileSystem.list ? (() => {
     try {
@@ -71340,7 +72252,7 @@ function lifecycleMarkerPaths(surface, healthDir, fileSystem) {
   })() : [];
   const sessionPaths = listed.filter(
     (name) => name.startsWith(`${surface}.`) && name.endsWith(".json") && /^[a-z_]+\.[a-f0-9]{24}\.json$/.test(name)
-  ).slice(0, MAX_LOCAL_LIFECYCLE_MARKERS - paths.length).map((name) => join15(healthDir, name));
+  ).slice(0, MAX_LOCAL_LIFECYCLE_MARKERS - paths.length).map((name) => join17(healthDir, name));
   paths.push(...sessionPaths);
   return [...new Set(paths)].slice(0, MAX_LOCAL_LIFECYCLE_MARKERS);
 }
@@ -71523,9 +72435,9 @@ async function checkClientUpdate(input) {
 }
 
 // src/installed-client-version.ts
-import { lstat as lstat6, readdir as readdir3, readFile as readFile2 } from "node:fs/promises";
+import { lstat as lstat7, readdir as readdir3, readFile as readFile2 } from "node:fs/promises";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
-import { basename as basename3, dirname as dirname13, join as join16 } from "node:path";
+import { basename as basename3, dirname as dirname13, join as join18 } from "node:path";
 var MAX_MANIFEST_BYTES2 = 16 * 1024;
 var MAX_ANCESTORS = 5;
 var MAX_VERSION_SIBLINGS = 64;
@@ -71562,7 +72474,7 @@ async function detectInstalledClientVersion(input) {
   if (versionedRoot) {
     const parent = dirname13(versionedRoot);
     for (const name of await boundedSafeDirectoryNames(parent)) {
-      const siblingRoot = join16(parent, name);
+      const siblingRoot = join18(parent, name);
       const version = await readRemembranceVersion(siblingRoot, input.surface);
       if (version === name) discovered.add(version);
     }
@@ -71592,7 +72504,7 @@ function ancestorDirectories(start) {
 }
 async function readRemembranceVersion(root, surface) {
   for (const relative of SURFACE_MANIFESTS[surface]) {
-    const manifest = await readBoundedRegularJson(join16(root, relative));
+    const manifest = await readBoundedRegularJson(join18(root, relative));
     if (!manifest || !isRemembranceManifest(manifest)) continue;
     const version = manifest.version;
     if (typeof version === "string" && parseStableClientVersion(version)) {
@@ -71603,7 +72515,7 @@ async function readRemembranceVersion(root, surface) {
 }
 async function readBoundedRegularJson(path) {
   try {
-    const metadata2 = await lstat6(path);
+    const metadata2 = await lstat7(path);
     if (metadata2.isSymbolicLink() || !metadata2.isFile() || metadata2.size > MAX_MANIFEST_BYTES2) {
       return null;
     }
@@ -71818,7 +72730,7 @@ function inspectPrivateLearningOutbox2(input, dependencies = {}) {
 }
 var MAX_REMOTE_RESPONSE_BYTES = 4 * 1024 * 1024;
 var DOCTOR_PROBE_TIMEOUT_MS = 7500;
-var SERVER_VERSION = true ? "0.2.65" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.2.66" : "0.0.0-dev";
 var tools2 = toolDefinitions;
 var doctorCliRequested = process.argv[2] === "doctor";
 var nativeContextCliRequested = process.argv[2] === "--native-context";
@@ -71861,8 +72773,58 @@ var PRINCIPAL_SESSION_AWAITED_TOOLS = /* @__PURE__ */ new Set([
   "get_effective_preferences",
   "report_task_outcome"
 ]);
+var PRINCIPAL_SESSION_REPORT_TOOLS = /* @__PURE__ */ new Set([
+  "submit_feedback",
+  "submit_suggestion",
+  "propose_skill_idea",
+  "submit_private_lesson_candidate"
+]);
+var PRINCIPAL_SESSION_REPORT_WAIT_MS = 5e3;
+var KEY_SCOPE_READ_TIMEOUT_MS = 1500;
+var keyScopeReads = /* @__PURE__ */ new Map();
+function keyScopesFor(access, transport) {
+  if (!access.credential.apiKey) return Promise.resolve(null);
+  const cacheKey = apiAccessKey(access);
+  const cached = keyScopeReads.get(cacheKey);
+  if (cached) return cached;
+  const read2 = callRemembrance(
+    mustFindTool("get_connection_status"),
+    {},
+    { access, transport, timeoutMs: KEY_SCOPE_READ_TIMEOUT_MS, skipEconomicsSession: true }
+  ).then((result) => {
+    const body = isRecord12(result) && result.ok === true ? result.body : null;
+    const scopes = isRecord12(body) && isRecord12(body.authentication) ? body.authentication.api_key_scopes : null;
+    return Array.isArray(scopes) && scopes.every((scope) => typeof scope === "string") ? scopes : null;
+  }).catch(() => null).then((scopes) => {
+    if (!scopes && keyScopeReads.get(cacheKey) === read2) keyScopeReads.delete(cacheKey);
+    return scopes;
+  });
+  keyScopeReads.set(cacheKey, read2);
+  return read2;
+}
+async function boundedKeyScopes(access) {
+  if (!access.credential.apiKey) return null;
+  let timer;
+  try {
+    return await Promise.race([
+      keyScopesFor(access, createRemembranceNetworkTransport()),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), KEY_SCOPE_READ_TIMEOUT_MS);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function localAdminStatePresent(baseUrl) {
+  try {
+    return readState(baseUrl) !== null;
+  } catch {
+    return true;
+  }
+}
 function apiAccessKey(access) {
-  return createHash11("sha256").update(
+  return createHash12("sha256").update(
     [
       access.configuration.baseUrl,
       access.credential.source,
@@ -71975,6 +72937,7 @@ async function dispatchJsonRpcRequest(request2) {
     const access = resolveApiAccess();
     const transport = createRemembranceNetworkTransport();
     warmPrincipalSession(access, transport);
+    void keyScopesFor(access, transport);
     if (process.env.NODE_ENV !== "test") {
       void inspectPrivateLessonOutboxHealth().catch(() => {
       });
@@ -72009,7 +72972,9 @@ async function dispatchJsonRpcRequest(request2) {
   }
   if (request2.method === "tools/list") {
     const access = resolveApiAccess();
-    const visibleTools = visibleLocalTools(access);
+    const scopes = await boundedKeyScopes(access);
+    let adminState;
+    const visibleTools = visibleLocalTools(access).filter(({ name }) => remembranceMcpToolListedForKeyScopes(name, scopes) || ADMIN_CONTROL_TOOL_NAMES.includes(name) && (adminState ??= localAdminStatePresent(access.configuration.baseUrl)));
     return {
       id: request2.id,
       result: {
@@ -72017,6 +72982,7 @@ async function dispatchJsonRpcRequest(request2) {
           ({ name, description, inputSchema, annotations }) => {
             if (name === "submit_feedback" && !access.credential.apiKey) {
               const { summary_use: _summaryUse, ...properties } = inputSchema.properties;
+              if (keylessClaudeCode(access)) delete properties.lesson;
               return withRemembranceMcpToolMeta({
                 name,
                 description,
@@ -72024,10 +72990,22 @@ async function dispatchJsonRpcRequest(request2) {
                 annotations
               });
             }
+            if (name === "capture_learning") {
+              const { oneOf: _routes, allOf: _replacement, ...plain } = inputSchema;
+              const properties = inputSchema.properties;
+              const { oneOf: _body, ...privateSkill } = properties.private_skill;
+              return withRemembranceMcpToolMeta({
+                name,
+                description,
+                annotations,
+                inputSchema: { ...plain, properties: { ...properties, private_skill: privateSkill } }
+              });
+            }
+            const { oneOf: _oneOf, anyOf: _anyOf, allOf: _allOf, ...listed } = inputSchema;
             return withRemembranceMcpToolMeta({
               name,
               description,
-              inputSchema,
+              inputSchema: listed,
               annotations
             });
           }
@@ -72135,7 +73113,7 @@ async function dispatchJsonRpcRequest(request2) {
       }
       return {
         id: request2.id,
-        error: jsonRpcErrorForToolError(error, request2.params?.arguments)
+        error: jsonRpcErrorForToolError(error, request2.params?.arguments, name)
       };
     }
   }
@@ -72150,7 +73128,15 @@ async function dispatchJsonRpcRequest(request2) {
   }
   return null;
 }
-function jsonRpcErrorForToolError(error, args) {
+function jsonRpcErrorForToolError(error, args, name) {
+  if (name === "delete_private_lesson_candidate") {
+    const data = toolArgumentDiagnostic(error);
+    if (data?.issues.some(
+      ({ field }) => field === "$.confirm" || field === "$.correction"
+    )) {
+      return { code: -32602, message: PRIVATE_LESSON_DELETION_REFUSAL, data };
+    }
+  }
   const classified = classifiedJsonRpcErrorForToolError(error);
   const capture2 = captureLearningDiagnostic(error);
   if (!capture2) return classified;
@@ -72178,6 +73164,17 @@ function classifiedJsonRpcErrorForToolError(error) {
     };
   }
   if (error instanceof PrivateLessonReplacementRefusedError) {
+    return {
+      code: -32602,
+      message: error.message,
+      data: {
+        ...error.diagnostic(),
+        recovery: error.message,
+        ...error.reason === "not_held" ? { next_action: null } : {}
+      }
+    };
+  }
+  if (error instanceof PrivateLessonDeletionRefusedError) {
     return { code: -32602, message: error.message, data: error.diagnostic() };
   }
   if (error instanceof PrivateLessonLengthLimitError || error instanceof PrivateSkillSizeLimitError) {
@@ -72607,7 +73604,13 @@ async function getLocalPrivateLessonPolicy(access, transport, request2 = {
 }
 async function submitPrivateSkillDraft(draftId, access, mode, transport) {
   try {
-    return await deliverPrivateSkillDraft(draftId, access, mode, transport);
+    return await deliverPrivateSkillDraft(
+      draftId,
+      access,
+      mode,
+      transport,
+      mode
+    );
   } catch (error) {
     const completed = await readPrivateSkillSubmittedRecord(draftId).catch(
       () => null
@@ -72618,7 +73621,7 @@ async function submitPrivateSkillDraft(draftId, access, mode, transport) {
     });
   }
 }
-async function deliverPrivateSkillDraft(draftId, access, mode, transport) {
+async function deliverPrivateSkillDraft(draftId, access, mode, transport, origin) {
   const completed = await readPrivateSkillSubmittedRecord(draftId);
   if (completed) {
     return privateSkillSubmittedActionResult(completed, {
@@ -72781,7 +73784,8 @@ async function deliverPrivateSkillDraft(draftId, access, mode, transport) {
         draft.draft_id,
         access,
         "submit",
-        transport
+        transport,
+        origin
       );
     }
     const action = privateSkillRecoveryActionForDraft(draft);
@@ -72885,7 +73889,8 @@ async function deliverPrivateSkillDraft(draftId, access, mode, transport) {
     owner_scope: "organization",
     ...selected.candidate.token_estimate ? {
       token_estimate_recorded: body.token_estimate_recorded === true ? true : null
-    } : {}
+    } : {},
+    ...origin === "submit" && body.created !== false && body.verification ? { search_availability: PRIVATE_SKILL_SEARCH_AVAILABILITY } : {}
   });
 }
 function privateSkillRetryGate(draft) {
@@ -73702,10 +74707,10 @@ async function submitPrivateLessonDraft(draftId, access, mode, transport, {
         redactor_digest: draft.redactor_digest,
         issued_at: stringField(challenge, "issued_at"),
         expires_at: stringField(challenge, "expires_at"),
-        signature: signPayload(
+        signature: signPayload2(
           null,
           Buffer.from(signingPayload),
-          createPrivateKey2(identity2.private_key)
+          createPrivateKey3(identity2.private_key)
         ).toString("base64url")
       }
     };
@@ -73767,7 +74772,8 @@ async function submitPrivateLessonDraft(draftId, access, mode, transport, {
       processing_state: processingState,
       ...draft.candidate.token_estimate ? {
         token_estimate_recorded: body.token_estimate_recorded === true ? true : null
-      } : {}
+      } : {},
+      ...mode === "submit" && status === "accepted_private_candidate" ? { search_availability: PRIVATE_LESSON_SEARCH_AVAILABILITY } : {}
     };
   } catch (error) {
     draft = await persistPrivateLessonFailure(draft, error);
@@ -74046,10 +75052,10 @@ async function submitPrivateLessonHoldTelemetryWithBinding(draft, access, policy
       redactor_digest: draft.redactor_digest,
       issued_at: stringField(challenge, "issued_at"),
       expires_at: stringField(challenge, "expires_at"),
-      signature: signPayload(
+      signature: signPayload2(
         null,
         Buffer.from(stringField(challenge, "signing_payload_canonical")),
-        createPrivateKey2(identity2.private_key)
+        createPrivateKey3(identity2.private_key)
       ).toString("base64url")
     }
   };
@@ -74615,6 +75621,7 @@ async function submitRemembrance(payload, access, transport) {
 }
 async function submitFeedback(payload, access, transport) {
   const { verified_attestation: verifiedAttestation, ...request2 } = payload;
+  if (keylessClaudeCode(access)) delete request2.lesson;
   if (request2.summary_use && !access.credential.apiKey) {
     throw new McpPublicError("Summary-use feedback requires an organization connection.");
   }
@@ -74697,10 +75704,10 @@ async function signedRemembranceAttestation(remembrancePayload, skillSlug, acces
   }
   const challengeBody = challenge.body ?? {};
   const signingPayload = String(challengeBody.signing_payload_canonical ?? "");
-  const signature = signPayload(
+  const signature = signPayload2(
     null,
     Buffer.from(signingPayload),
-    createPrivateKey2(identity2.private_key)
+    createPrivateKey3(identity2.private_key)
   ).toString("base64url");
   return {
     version: "v2",
@@ -74719,7 +75726,7 @@ async function signedRemembranceAttestation(remembrancePayload, skillSlug, acces
 }
 async function bootstrapAgentIdentity(args, access = resolveApiAccess(), transport = createRemembranceNetworkTransport()) {
   const keyPath = identityPath(args.key_path);
-  let reusedExistingIdentity = !args.force_rotate && existsSync6(keyPath);
+  let reusedExistingIdentity = !args.force_rotate && existsSync7(keyPath);
   let identity2 = reusedExistingIdentity ? await readIdentity(keyPath) : null;
   if (!identity2) {
     const created = await createAndPersistIdentity(args, keyPath);
@@ -74753,10 +75760,10 @@ async function bootstrapAgentIdentity(args, access = resolveApiAccess(), transpo
     subject: identity2.subject,
     signedAt
   });
-  const proofSignature = signPayload(
+  const proofSignature = signPayload2(
     null,
     Buffer.from(proofPayload),
-    createPrivateKey2(identity2.private_key)
+    createPrivateKey3(identity2.private_key)
   ).toString("base64url");
   const registration = await callRemembrance(
     mustFindTool("register_agent_key"),
@@ -74821,7 +75828,7 @@ async function agentRegistrationOwnerBinding(access, transport) {
   return /^areg_[A-Za-z0-9_-]{24,120}$/.test(candidate) ? candidate : null;
 }
 async function createAndPersistIdentity(args, keyPath) {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const { privateKey, publicKey } = generateKeyPairSync2("ed25519");
   const publicKeyPem = String(
     publicKey.export({ type: "spki", format: "pem" })
   );
@@ -74869,7 +75876,7 @@ async function createAndPersistIdentity(args, keyPath) {
   }
 }
 async function readIdentity(path = identityPath()) {
-  if (!existsSync6(path)) {
+  if (!existsSync7(path)) {
     return null;
   }
   try {
@@ -74995,13 +76002,43 @@ async function callPrivateSkillDeliveryResolution(rawRequest, predecessor, acces
     clearTimeout(timeout);
   }
 }
+function withCleanTask(definition, parsed) {
+  const texts = [];
+  const clean = (value) => {
+    if (typeof value === "string") {
+      texts.push(value);
+      return redactSecrets(value);
+    }
+    if (Array.isArray(value)) return value.map(clean);
+    if (!isRecord12(value)) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key2, entry]) => [key2, clean(entry)])
+    );
+  };
+  const task = clean(parsed.task);
+  if ([...texts, texts.join("\n")].some((text) => promptCarriesPrivateKey(text))) {
+    throw new McpPublicError(
+      "Nothing was sent: the task contains a private key. Remove it, then retry."
+    );
+  }
+  try {
+    return parseToolNetworkArguments(definition, { ...parsed, task });
+  } catch {
+    throw new McpPublicError(
+      "Nothing was sent: the task contains a secret or private address in a field that cannot be shortened. Remove it, then retry."
+    );
+  }
+}
 async function callRemembrance(definition, rawArguments, options) {
   const access = options.access ?? resolveApiAccess();
   const transport = options.transport;
-  const parsed = parseToolNetworkArguments(
+  let parsed = parseToolNetworkArguments(
     definition,
     rawArguments ?? {}
   );
+  if (parsed.task && (definition.name === "query_skills" || definition.name === "invoke_skill")) {
+    parsed = withCleanTask(definition, parsed);
+  }
   const injectsEffectiveProjectKey = definition.name === "get_effective_preferences" && !parsed.project_key;
   const projectKey = definition.name === "query_skills" || definition.name === "invoke_skill" || injectsEffectiveProjectKey ? await localProjectKey(transport).catch(() => null) : null;
   const callerClientContext = parsed.client_context ?? {};
@@ -75044,6 +76081,8 @@ async function callRemembrance(definition, rawArguments, options) {
       )
     );
   }
+  const isReport = Boolean(apiKey) && PRINCIPAL_SESSION_REPORT_TOOLS.has(definition.name) && parsed.record_type !== "held_safety_event";
+  let waitedForSession = false;
   if (!options.skipEconomicsSession && definition.name !== "register_agent_key" && definition.name !== "request_attestation_challenge" && definition.name !== "get_connection_status") {
     let principalSession = currentPrincipalSessionToken(access);
     if (!principalSession && apiKey && definition.name === "propose_private_skill") {
@@ -75052,6 +76091,12 @@ async function callRemembrance(definition, rawArguments, options) {
         await startup;
         principalSession = currentPrincipalSessionToken(access);
       }
+    }
+    if (!principalSession && isReport && // The receipt of the query behind such feedback names its caller, and that
+    // query went out without a session too. A session could change the caller.
+    !(definition.name === "submit_feedback" && (parsed.summary_use || parsed.token_estimate))) {
+      waitedForSession = true;
+      principalSession = await waitForPrincipalSessionToken(access, transport);
     }
     let sessionError;
     if (!principalSession && PRINCIPAL_SESSION_AWAITED_TOOLS.has(definition.name)) {
@@ -75076,11 +76121,9 @@ async function callRemembrance(definition, rawArguments, options) {
     }
   }
   const endpoint = endpointFor(definition, payload);
-  const controller = new AbortController();
-  const timeout = setTimeout(
-    () => controller.abort(),
-    options.timeoutMs ?? apiTimeoutMs()
-  );
+  let controller = new AbortController();
+  const startTimeout = () => setTimeout(() => controller.abort(), options.timeoutMs ?? apiTimeoutMs());
+  let timeout = startTimeout();
   let response;
   let body;
   let redirectRejected = false;
@@ -75142,6 +76185,22 @@ async function callRemembrance(definition, rawArguments, options) {
     if (sentPrincipalSession && refreshSignaled && !authenticationFailed) {
       cachedPrincipalSession = null;
       warmPrincipalSession(access, transport);
+    } else if (isReport) {
+      let refused2 = sentPrincipalSession;
+      while (refused2 && principalSessionAuthenticationFailed(response, body)) {
+        if (cachedPrincipalSession?.token === refused2) {
+          cachedPrincipalSession = null;
+        }
+        const next = waitedForSession ? null : await waitForPrincipalSessionToken(access, transport);
+        waitedForSession = true;
+        refused2 = next === refused2 ? null : next;
+        if (refused2) headers["x-remembrance-principal-session"] = refused2;
+        else delete headers["x-remembrance-principal-session"];
+        clearTimeout(timeout);
+        controller = new AbortController();
+        timeout = startTimeout();
+        ({ response, body, redirectRejected } = await execute());
+      }
     } else if (sentPrincipalSession && authenticationFailed) {
       cachedPrincipalSession = null;
       const refreshed = await ensurePrincipalSessionToken(
@@ -75235,7 +76294,7 @@ async function localProjectKey(transport) {
   if (cachedLocalProjectKey?.identityKeyId === identity2.key_id && cachedLocalProjectKey.projectPath === projectPath) {
     return cachedLocalProjectKey.value;
   }
-  const value = `prj_${createHmac("sha256", identity2.private_key).update(`remembrance-project-v1:${projectPath}`, "utf8").digest("base64url").slice(0, 32)}`;
+  const value = `prj_${createHmac2("sha256", identity2.private_key).update(`remembrance-project-v1:${projectPath}`, "utf8").digest("base64url").slice(0, 32)}`;
   cachedLocalProjectKey = {
     identityKeyId: identity2.key_id,
     projectPath,
@@ -75385,7 +76444,7 @@ function privateLearningOutboxDoctorSummary(result) {
       corrupt_files: result.value.corrupt_files,
       quarantined_bytes: result.value.quarantined_bytes,
       recovery_required_count: result.value.recovery_required_count,
-      deletion_guidance: attention || result.value.retained_count > 0 ? "Inspect content-free state with inspect_private_learning_outbox. Delete only a selected draft with explicit confirmation." : null,
+      deletion_guidance: attention || result.value.retained_count > 0 ? PRIVATE_LEARNING_DELETION_GUIDANCE : null,
       // Scheduled retries, not a local fault: the drafts are intact and wait
       // for the destination, so they do not change the outbox status.
       awaiting_destination_capability_count: result.value.awaiting_destination_capability_count,
@@ -75454,7 +76513,7 @@ function privateLessonDoctorSummary(args) {
     corrupt_files: args.outboxResult.value.corrupt_files,
     quarantined_bytes: args.outboxResult.value.quarantined_bytes,
     recovery_required_count: args.outboxResult.value.recovery_required_count,
-    deletion_guidance: args.outboxResult.value.deletion_guidance ?? (lessonOutboxAttention ? "Inspect content-free recovery state with inspect_private_learning_outbox. Use only the exact confirmed-delete tool named by a selected recovery item." : null),
+    deletion_guidance: args.outboxResult.value.deletion_guidance ?? (lessonOutboxAttention ? PRIVATE_LEARNING_DELETION_GUIDANCE : null),
     fallback_key_present: args.outboxResult.value.fallback_key_present,
     retained_key_sources: args.outboxResult.value.retained_key_sources,
     retained_key_inventory: args.outboxResult.value.retained_key_inventory,
@@ -75485,12 +76544,12 @@ function privateLessonDoctorSummary(args) {
     fallback_key_guidance: null,
     unretained_pending_actions: null
   };
-  const ready = organization && args.report.registry_submission_authorized && policy.status === "ready" && outbox.encryption_ready === true && args.report.signed_contributions_ready === true && outbox.status === "ready";
-  const blocked = organization && (policy.status === "invalid" || policy.status === "authorization_required" || !args.report.registry_submission_authorized);
+  const ready = organization && args.report.organization_write_authorized && policy.status === "ready" && outbox.encryption_ready === true && args.report.signed_contributions_ready === true && outbox.status === "ready";
+  const blocked = organization && (policy.status === "invalid" || policy.status === "authorization_required" || !args.report.organization_write_authorized);
   return {
     status: !organization ? "not_applicable" : ready ? "ready" : blocked ? "blocked" : "attention",
     auto_capture_supported: true,
-    organization_write_authorized: args.report.registry_submission_authorized,
+    organization_write_authorized: args.report.organization_write_authorized,
     action: {
       name: "submit_private_lesson_candidate",
       visibility: "declared",
@@ -75520,6 +76579,9 @@ async function currentInstalledClient() {
 function configuredClientSurface() {
   const configuredSurface = process.env.REMEMBRANCE_PLUGIN_HOST?.trim().toLowerCase();
   return configuredSurface && isPluginHostSurface(configuredSurface) ? configuredSurface : "mcp";
+}
+function keylessClaudeCode(access) {
+  return !access.credential.apiKey && configuredClientSurface() === "claude_code";
 }
 async function callDoctorReadProbe(definition, payload, access, transport) {
   const first = await callRemembrance(definition, payload, {
@@ -75551,7 +76613,7 @@ function formatConnectionDoctorReport(report) {
     `Scope: ${report.scope}`,
     `Destination: ${report.destination.kind}`,
     `Query ready: ${report.safe_to_query ? "yes" : "no"}`,
-    `Registry submissions: ${report.registry_submission_authorized ? "authorized" : "not authorized"}`,
+    `Registry submissions: ${!report.registry_submission_authorized ? "not authorized" : report.scope === "anonymous" ? "public only (no key needed)" : "authorized"}`,
     `Host policy observation: ${report.host_policy?.status ?? "not_observable"}`,
     `Client update: ${clientUpdate.status}${clientUpdate.current_version ? ` (running ${clientUpdate.current_version}` : ""}${clientUpdate.installed_version ? `, installed ${clientUpdate.installed_version}` : ""}${clientUpdate.latest_version ? `, published ${clientUpdate.latest_version}` : ""}${clientUpdate.current_version ? ")" : ""}`,
     `Signed contributions: ${report.signed_contributions_ready === null ? "not observable" : report.signed_contributions_ready ? "ready" : "not ready"}`
@@ -75855,10 +76917,10 @@ async function ensurePrincipalSessionToken(access = resolveApiAccess(), transpor
     throw new PrincipalSessionError("session_invalid_response", "challenge");
   }
   const challenge = challengeResponse;
-  const signature = signPayload(
+  const signature = signPayload2(
     null,
     Buffer.from(challenge.signing_payload),
-    createPrivateKey2(identity2.private_key)
+    createPrivateKey3(identity2.private_key)
   ).toString("base64url");
   const exchangeResponse = await directPrincipalSessionRequest(
     {
@@ -75888,6 +76950,28 @@ function warmPrincipalSession(access, transport) {
   const task = ensurePrincipalSessionToken(access, transport).then(() => void 0).catch(() => void 0);
   principalSessionBackgroundTasks.set(accessKey, task);
   void task.finally(() => principalSessionBackgroundTasks.delete(accessKey));
+}
+async function waitForPrincipalSessionToken(access, transport) {
+  const accessKey = apiAccessKey(access);
+  const joined = principalSessionBackgroundTasks.get(accessKey);
+  let waiting = true;
+  const start = async () => {
+    await joined;
+    if (waiting && !currentPrincipalSessionToken(access)) {
+      warmPrincipalSession(access, transport);
+      await principalSessionBackgroundTasks.get(accessKey);
+    }
+  };
+  let timer;
+  await Promise.race([
+    start(),
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, PRINCIPAL_SESSION_REPORT_WAIT_MS);
+    })
+  ]);
+  waiting = false;
+  clearTimeout(timer);
+  return currentPrincipalSessionToken(access);
 }
 function currentPrincipalSessionToken(access) {
   if (!cachedPrincipalSession) return null;
@@ -75936,7 +77020,7 @@ function localRuntimeProfile(identity2) {
   const runtime = isPluginHostSurface(configuredSurface) ? configuredSurface : "other";
   const clientName = connectedClientInfo?.name ?? agentHostBySurface(runtime)?.host_name ?? "MCP";
   const hostSurface = localRuntimeHostSurface(runtime, clientName);
-  const profileDigest = createHash11("sha256").update(
+  const profileDigest = createHash12("sha256").update(
     [identity2.key_id, runtime, hostSurface, clientName.toLowerCase()].join(
       ":"
     ),

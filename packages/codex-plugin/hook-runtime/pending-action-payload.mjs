@@ -710,6 +710,10 @@ const LIVE_LANE_LOCK_FILES = new Set([
   ".private-skill-outbox.lock",
 ]);
 
+// A lock moved to quarantine/locks because its holder never wrote a record.
+const DISPLACED_LANE_LOCK_FILE =
+  /^(?:pld_recovery_[a-f0-9]{24}\.outbox|psd_recovery_[a-f0-9]{24}\.private-skill-outbox)\.malformed\.retained$/u;
+
 export function inventoryRetainedKeyConsumers(
   env,
   { limits = INVENTORY_LIMITS, lanes, homeDirectory = homedir() } = {},
@@ -913,6 +917,8 @@ for (const entry of entries) {
         if (text === null) continue;
         // A live lock is empty until its holder writes the first record.
         if (liveLock && text === "") continue;
+        // So is one displaced from a holder that was killed before that.
+        if (text === "" && DISPLACED_LANE_LOCK_FILE.test(entry.name)) continue;
         value = JSON.parse(text);
       } catch (error) {
         // A live lock can be released between listing and reading.

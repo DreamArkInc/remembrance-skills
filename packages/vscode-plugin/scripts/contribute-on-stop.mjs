@@ -56,6 +56,7 @@ import {
   decideStop,
   directSelectionFromResponse,
   isEntryScript,
+  launchClientTimes,
   markCompletionObligationsPrompted,
   markDirectSelectionSurfacesPrompted,
   readDirectSelectionSurfaces,
@@ -68,6 +69,7 @@ import {
   resolveApiCredential,
   transferSubagentObligations,
 } from "./hook-core.mjs";
+import { mayHaveFigures, sessionType } from "./turn-figures.mjs";
 
 const MAX_TRANSCRIPT_BYTES = 4 * 1024 * 1024;
 // Claude Code names MCP tools mcp__<server>__<tool>; VS Code names them
@@ -306,6 +308,20 @@ export function decideContribution(input, options = {}) {
       };
 }
 
+// Starts the program that sends the finished turn's figures, and does not wait
+// for it. This hook reads neither the session's file nor any account data for it.
+function sendTurnFigures(input, env, launch) {
+  try {
+    if (input?.hook_event_name !== "Stop") return;
+    const type = sessionType(input, env);
+    const stop = new Date(input.timestamp).getTime();
+    if (!type || !Number.isSafeInteger(stop) || !mayHaveFigures(input.session_id, env)) return;
+    launch({ type, session_id: input.session_id, path: input.transcript_path, stop }, env);
+  } catch {
+    // The Stop ends as without figures.
+  }
+}
+
 export async function handleStopHook(input, options = {}) {
   const env = options.env ?? process.env;
   const sessionId = input?.session_id ?? "unknown";
@@ -346,6 +362,7 @@ export async function handleStopHook(input, options = {}) {
   const decision = decideContribution(input, options);
   if (decision.allow) {
     transferSubagentObligations(input, env);
+    sendTurnFigures(input, env, options.launchFigures ?? launchClientTimes);
     return { allow: true, why: decision.why };
   }
   const ledgerId = agentLedgerIdFor(input);

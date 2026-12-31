@@ -9,6 +9,13 @@ argument-hint: <skill slug or exact name>
 Use the organization-aware Remembrance catalog to load the skill named by
 `$ARGUMENTS`.
 
+This command needs the Remembrance tools `invoke_skill` and `list_skills`. If
+your host lists them as deferred tools, load them first. If they are still not
+available, stop: do not guess or imitate the skill. Tell the user that
+Remembrance is not connected in this session and show them setup for their
+agent: <https://remembrance.dev/docs/remembrancer>. Installing this file alone
+does not connect the tools.
+
 1. If `$ARGUMENTS` is an exact catalog slug or a
    `remembrance://skills/{slug}` URI, call `invoke_skill` with that slug.
 2. If it is a name, partial slug, or otherwise ambiguous, call `list_skills`

@@ -1,8 +1,17 @@
 {
   "name": "@remembrance-ai/pi-plugin",
-  "version": "0.2.65",
+  "version": "0.2.66",
   "license": "Apache-2.0",
-  "description": "Native Pi extension for Remembrance discovery, preferences, feedback, and protected learning.",
+  "description": "Shared memory for coding agents in Pi. Remembrance helps your agent find and reuse reviewed skills across tasks.",
+  "homepage": "https://remembrance.dev/docs/remembrancer?utm_source=npm&utm_medium=listing&utm_campaign=pi_package#opt-plugin-pi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DreamArkInc/remembrance-skills.git",
+    "directory": "packages/pi-plugin"
+  },
+  "bugs": {
+    "url": "https://remembrance.dev/support"
+  },
   "type": "module",
   "main": "src/index.mjs",
   "exports": {

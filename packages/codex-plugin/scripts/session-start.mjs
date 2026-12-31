@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import process from "node:process";
+import { codexAutoQuery } from "./codex-auto-query.mjs";
 import { inspectCodexHookTrust } from "./codex-hook-trust.mjs";
 import {
   clientTimeSweep,
@@ -31,6 +32,7 @@ function pluginVersion() {
 
 export async function handleSessionStart(input, options = {}) {
   const env = options.env ?? process.env;
+  const search = codexAutoQuery(env, options.fetchImpl);
   clientTimeSweep({ env });
   const credential = resolveApiCredential(env);
   const version = options.pluginVersion ?? pluginVersion();
@@ -49,7 +51,7 @@ export async function handleSessionStart(input, options = {}) {
   const baseContext =
     `Remembrance plugin health: Codex SessionStart hook is active for plugin ${version}; ` +
     `the bundled local MCP server uses the same ${auth}. ` +
-    "Run run_connection_doctor if setup seems incomplete. It verifies the active connection and gives one exact next step. If that tool is absent, report partial activation, update or reinstall the plugin, and fully restart Codex.";
+    "Run run_connection_doctor if setup seems incomplete. It verifies the active connection and gives one exact next step. If that tool is absent, the tool server may still be starting. Run only `sleep 5` in one step, because a step keeps the tool list it started with, then look again in the next step. If it is still absent, report partial activation, update or reinstall the plugin, and fully restart Codex.";
   // Runs beside the requests below; on compaction it reads only its cache.
   const sessionSkills = sessionSkillsDirective(
     {
@@ -93,10 +95,10 @@ export async function handleSessionStart(input, options = {}) {
           env,
         ).catch(() => null),
       ]);
-  const snapshot = await projectPreferenceSnapshot({
+  const snapshot = search.allowed() && await projectPreferenceSnapshot({
     runtime: "codex",
     env,
-    fetchImpl: options.fetchImpl ?? fetch,
+    fetchImpl: search.fetchImpl,
     projectPath: input?.cwd ?? null,
   });
   if (!isCompaction) {
@@ -127,7 +129,7 @@ export async function handleSessionStart(input, options = {}) {
   // or page 1 with its opening line.
   const budget = HOOK_CONTEXT_BUDGETS.codex;
   const preferences =
-    snapshot &&
+    snapshot && search.allowed() &&
     preferenceSnapshotText(snapshot, {
       maxChars: budget.maxChars - context.length - 2,
       maxEstimatedTokens:

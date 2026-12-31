@@ -9,7 +9,8 @@ const MAX_BYTES = 64 * 1024 * 1024;
 const CHUNK = 1024 * 1024;
 const linkedKinds = new Set(["user", "assistant", "attachment"]);
 const linkedSystem = new Set(["stop_hook_summary", "turn_duration", "subagent_file_changes"]);
-const linkedInMain = new Set(["api_error", "informational"]);
+// A command such as /clear or /context runs on this machine. It can share its prompt id with the prompt behind it.
+const linkedInMain = new Set(["api_error", "informational", "local_command"]);
 const plainKinds = new Set(["api-request-shape", "api-request-blob", "api-request", "queue-operation", "atis-latch",
   "last-prompt", "tools-used", "cost-state", "data-flow-incomplete"]);
 const helperCall = /^(Agent|Task)$/;
@@ -64,6 +65,7 @@ function record(row, agent, hid, self) {
     if (row.type === "api-request") item.request = row.id ?? null;
     return item;
   }
+  if (shortened) item.shortened = true;
   item.uuid = row.uuid;
   item.parent = shortened ? row.logicalParentUuid : row.parentUuid;
   item.bad ||= !text(row.uuid);
@@ -122,6 +124,7 @@ function divide(rows, agent) {
       row.bad ||= spell?.requests.has(row.request);
       spell?.requests.set(row.request, index);
     }
+    if (row.shortened) row.pending = open.size;
     if (row.uuid === undefined) return;
     if (row.notice?.finished) file.finishes.push({ ...row.notice, at: row.at, index });
     if (row.results) {
@@ -141,6 +144,8 @@ function divide(rows, agent) {
         { calls: row.results, hid: spell?.hid, index });
     } else row.bad ||= previous !== undefined && row.parent !== previous.uuid;
     previous = row;
+    // A prompt behind a response is a request of its own, whatever its prompt id says.
+    row.bad ||= row.work === "user" && spell.messages.length > 0;
     if (row.work) spell.openers.push(row);
     if (row.message === undefined) return;
     let message = messages.get(row.message);
@@ -290,6 +295,13 @@ function session(path, check) {
       const next = turn.messages.find(message => message.first > limit.first);
       requireValue(next);
       to = next.last;
+      // After a complete report, automatic compaction can point to a row Claude Code omitted.
+      for (let i = limit.last + 1; i < next.first; i++) {
+        if (!main.rows[i].shortened) continue;
+        requireValue(!main.rows[i].pending);
+        to = i - 1;
+        break;
+      }
     }
 
     const counted = new Map();

@@ -17,7 +17,7 @@ every environment; the interactive `/plugin` slash command is the equivalent but
 only inside a `claude` session):
 
 ```bash
-command -v claude >/dev/null && command -v git >/dev/null || { echo 'Needs the Claude Code CLI and git on PATH. Install them, then run this again. In the Claude Code app you can instead type: /plugin marketplace add dreamarkinc/remembrance-skills' >&2; false; } &&
+command -v claude >/dev/null && command -v git >/dev/null || { echo 'This command needs the Claude Code CLI and Git on PATH. Install what is missing or fix PATH, then run this command again. For the steps inside an interactive Claude Code terminal session, open "Using the in-session installer?" at https://remembrance.dev/docs/remembrancer#opt-plugin' >&2; false; } &&
 claude plugin marketplace add dreamarkinc/remembrance-skills &&
 claude plugin install remembrance@remembrance
 ```
@@ -199,9 +199,10 @@ Never pre-approve `delete_private_lesson_candidate`,
   `mcp__remembrance__<tool>` names instead. Hosted MCP exposes only
   `mcp__remembrance__submit_private_lesson_candidate` of the four and has no
   `capture_learning`.
-- Headless runs such as `claude -p` deny every tool without an allow rule, so
-  they also need rules for the other Remembrance tools they call, such as
-  `query_skills`.
+- Headless runs such as `claude -p` deny the Remembrance tools without an allow
+  rule, so they also need rules for the others they call, such as
+  `query_skills`. For a loop, see
+  [Use it in an agent loop](#use-it-in-an-agent-loop).
 - Plan mode still asks before these tools even when a rule allows them.
 - Administrators can ship the same rules in managed settings; see "Approve
   Claude Code" in `skills/remembrancer/references/remembrance-setup.md`.
@@ -209,6 +210,50 @@ Never pre-approve `delete_private_lesson_candidate`,
 Check the step by behavior: capture one disposable private lesson and confirm
 that neither the capture nor its submission prompts. `run_connection_doctor`
 cannot see a persisted approval.
+
+## Use it in an agent loop
+
+Keep your loop's notes file for what the next round of the same project needs.
+Use Remembrance for what your team's other projects should know too: a skill
+that your agent saves in one project can be found by your team's agents in
+other projects.
+
+1. Connect the plugin with your organization's key, as in
+   [Claude Code — plugin](https://github.com/dreamarkinc/remembrance-skills#claude-code--plugin-skill--tools--auto-query-hook).
+2. Allow the tools that save a lesson or a skill, as in
+   [Highly Recommended: approve private submissions](#highly-recommended-approve-private-submissions).
+   Then merge these five entries into the same list. They let your agent
+   search, open a skill, and report whether it helped:
+
+   ```json
+   {
+     "permissions": {
+       "allow": [
+         "mcp__plugin_remembrance_remembrance__query_skills",
+         "mcp__plugin_remembrance_remembrance__get_skill",
+         "mcp__plugin_remembrance_remembrance__submit_query_feedback",
+         "mcp__plugin_remembrance_remembrance__submit_feedback",
+         "mcp__plugin_remembrance_remembrance__report_task_outcome"
+       ]
+     }
+   }
+   ```
+
+   `claude -p` denies the Remembrance tools without an allow rule. Your loop's
+   own commands and file edits need allow rules too.
+3. Set `REMEMBRANCE_UNATTENDED=1` for the loop's runs, for example
+   `REMEMBRANCE_UNATTENDED=1 claude -p "$(cat PROMPT.md)"`.
+4. Add these words to your loop prompt, after the step that picks the task:
+
+   > After you pick your task, search Remembrance for it. If a tool surprised
+   > you, save what you learned as a complete team skill.
+
+   This step matters because the automatic search reads your prompt, and a loop
+   sends the same prompt every round.
+
+Every new skill is checked before your team can use it. An administrator allows
+AI checks once, under Settings, Private verification. Until then, a new skill
+waits.
 
 ## Installation identity and preferences
 
@@ -332,6 +377,10 @@ and correlation IDs stay out of final answers; only Remembrance failures,
 host-policy blocks, or required user action are surfaced. Set
 `REMEMBRANCE_AUTO_CONTRIBUTE=0` only when automatic contribution closure is not
 wanted.
+
+Without an organization key, Claude Code asks you before Claude sends a lesson,
+a skill idea, a suggestion, a resource or a resource review to the public
+registry.
 
 The native Claude Code, Codex, and OpenClaw plugin packages run a local MCP server and ship
 the canonical Remembrancer skill references/scripts. The Cursor plugin registers the MCP server through Cursor's

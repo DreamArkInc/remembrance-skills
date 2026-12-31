@@ -991,6 +991,27 @@ export function configureOpenClawRemembrance(draft, pluginRoot) {
   const serverPath = resolve(root, "servers/remembrance-mcp.mjs");
   accessSync(serverPath);
 
+  // Setup must not replace a connection that the user chose. The host starts a
+  // server from `command`, else from `url`. Our own entry, in every form that
+  // setup and the README have written, has one argument: the path of our server
+  // file. Its `command` varies, so updates are recognized by that argument.
+  const { command, url, args } = record(
+    record(record(draft.mcp).servers).remembrance,
+  );
+  if (
+    [command, url].some((value) => typeof value === "string" && value.trim()) &&
+    !(
+      Array.isArray(args) &&
+      args.length === 1 &&
+      typeof args[0] === "string" &&
+      /(^|[/\\])servers[/\\]remembrance-mcp\.mjs$/.test(args[0])
+    )
+  ) {
+    throw new Error(
+      'An existing mcp.servers.remembrance entry needs your decision; no changes were written. Keep that connection, or run "openclaw mcp unset remembrance" and then this setup again to use the bundled local server.',
+    );
+  }
+
   const plugins = record(draft.plugins);
   const entries = record(plugins.entries);
   const entry = record(entries.remembrance);
@@ -1056,7 +1077,7 @@ function registerSetupCli(api) {
             mcp_transport: "local_stdio",
             mcp_server_path: serverPath,
             credential_source: "shared_config_or_environment",
-            next: "Restart OpenClaw, then run: openclaw mcp doctor remembrance --probe",
+            next: "Restart OpenClaw, then run: openclaw mcp doctor remembrance",
           };
           const output = options.json
             ? JSON.stringify(result)

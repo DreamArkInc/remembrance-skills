@@ -40,8 +40,10 @@
 // The event callback and message/session shapes follow OpenCode's published SDK
 // union. Defensive probes retain compatibility with older builds.
 
+import { deliveryTimer } from "./figure-send.mjs";
 import { readFileSync } from "node:fs";
 import process from "node:process";
+import { Figures, toolOutcome } from "./figures.mjs";
 import { createOpenCodeV2Setup } from "./v2.mjs";
 import {
   bindPrivateSkillNativeCapture,
@@ -52,7 +54,6 @@ import {
   debugLog,
   decideStop,
   acknowledgePrivateAuthorizationReminders,
-  directSelectionFromResponse,
   highMatchFromResponse,
   HOOK_CONTEXT_BUDGETS,
   isRecordedMainSession,
@@ -76,7 +77,6 @@ import {
   recordSessionParent,
   runPromptHook,
   sessionTreeLedgerId,
-  toolResponseIndicatesFailure,
   valueEpisodeFromResponse,
   writePromptedCount,
   warmPrincipalSession,
@@ -102,7 +102,6 @@ const CONTRIBUTION_TOOLS = [
   "submit_resource",
   "submit_resource_review",
 ];
-const PREFERENCE_EVIDENCE_TOOLS = ["submit_preference_compatibility_feedback"];
 
 export function pluginVersion(readFile = readFileSync) {
   try {
@@ -285,6 +284,32 @@ export const Remembrance = async (context = {}) => {
   const env = process.env;
   const active = () => { try { return context.isActive?.() !== false; } catch { return false; } };
   const version = pluginVersion();
+  // The shared prompt hook can renew the session without a session-start event.
+  function promptFetch(url, init) {
+    if (String(url).endsWith("/api/v1/agent/principal-sessions")) {
+      const body = JSON.parse(init.body);
+      if (body.runtime_profile?.client_version === "unknown") {
+        body.runtime_profile.client_version = version;
+        init = { ...init, body: JSON.stringify(body) };
+      }
+    }
+    return (context.fetchImpl ?? fetch)(url, init);
+  }
+  const pending = new Set();
+  function track(work) {
+    pending.add(work);
+    const remove = () => pending.delete(work);
+    work.then(remove, remove);
+    return work;
+  }
+  const figures = context.nativeContextAuthority === false ? context.measurements : new Figures(context.fetchImpl, active, track);
+  function measure(method, ...args) {
+    try {
+      return figures?.[method](...args);
+    } catch {
+      figures?.dispose();
+    }
+  }
   // OpenCode emits message metadata and message text separately. Track both
   // sides so either delivery order works, then query exactly once.
   const queriedMessages = new Set();
@@ -300,6 +325,7 @@ export const Remembrance = async (context = {}) => {
   const userMessages = new Map();
   const pendingTextParts = new Map();
   context.onInvalidate?.(() => {
+    measure("dispose");
     for (const map of [messageSessions, pendingGuidance, pendingClientUpdates, turnContext, userMessages, pendingTextParts]) map.clear();
     queriedMessages.clear();
   });
@@ -389,17 +415,24 @@ export const Remembrance = async (context = {}) => {
       } else if (info?.id === sessionId) {
         recordSessionParent(sessionId, info.parentID, env);
       }
+      const warmup = (context.warmSession ?? warmPrincipalSession)(
+        {
+          runtime: SURFACE,
+          hostSurface: "cli",
+          clientVersion: version,
+          hostVersion: "",
+          fetchImpl: context.fetchImpl,
+        },
+        env,
+      ).catch(() => null);
+      // The V2 update request checks its scope synchronously on Windows.
+      // Let sign-in finish before those file checks can consume its deadline.
+      if (process.platform === "win32" && context.nativeContextAuthority === false) {
+        await warmup;
+        if (!active()) return;
+      }
       const [, clientUpdate] = await Promise.all([
-        (context.warmSession ?? warmPrincipalSession)(
-          {
-            runtime: SURFACE,
-            hostSurface: "cli",
-            clientVersion: version,
-            hostVersion: "",
-            fetchImpl: context.fetchImpl,
-          },
-          env,
-        ).catch(() => null),
+        warmup,
         // A subagent's child session cannot ask the user about an update.
         info?.parentID
           ? null
@@ -431,7 +464,7 @@ export const Remembrance = async (context = {}) => {
     }
   }
 
-  async function handlePrompt(prompt, sessionId, messageId, nativeSessionId) {
+  async function handlePrompt(prompt, sessionId, messageId, nativeSessionId, candidate) {
     if (!active()) return;
     const messageKey = messageId ?? `${sessionId}:${prompt}`;
     if (queriedMessages.has(messageKey)) return;
@@ -440,6 +473,7 @@ export const Remembrance = async (context = {}) => {
     turnContext.delete(sessionId);
     recordLifecycle("prompt_hook", sessionId);
     const ledgerId = sessionTreeLedgerId(sessionId, env);
+    const ticket = measure("query", sessionId, candidate);
     const result = await (context.runPromptHook ?? runPromptHook)(prompt, {
       ...HOOK_CONTEXT_BUDGETS.opencode,
       env,
@@ -460,13 +494,14 @@ export const Remembrance = async (context = {}) => {
       sessionId: ledgerId,
       subagentSession: !isRecordedMainSession(sessionId, env),
       nativeSessionId,
-      fetchImpl: context.fetchImpl,
+      fetchImpl: promptFetch,
       nativeContextBridge: context.nativeContextAuthority === false
         ? async () => ({ status: "unavailable", reason_code: "native_context_v2_authority_unproven" })
         : context.nativeContextBridge,
       userAgent: "@remembrance-ai/opencode-plugin",
     });
     if (!active()) return;
+    measure("answer", ticket, result?.token_measurement_answer);
     if (result?.eligible) {
       recordTaskEligibility(ledgerId, env);
     }
@@ -507,12 +542,14 @@ export const Remembrance = async (context = {}) => {
       // A user message without text (only a file, image or subtask part)
       // still starts a turn: the core never searches an empty prompt, so the
       // turn carries the snapshot alone, without native recovery capture.
+      const candidate = measure("prompt", input, output?.message);
       const prompt = promptFromMessageEvent(input, output);
       await handlePrompt(
         prompt,
         sessionIdFromEvent(input, output),
         messageIdFromEvent(input, output),
         prompt ? nativeSessionIdFromEvent(input, output) : null,
+        candidate,
       );
     } catch (error) {
       if (!active()) return;
@@ -701,11 +738,30 @@ export const Remembrance = async (context = {}) => {
 
   return {
     "chat.message": handleChatMessage,
+    "chat.params": async (input) => { if (active()) measure("params", input); },
+
+    // A one-shot run exits at idle. Only disposal can wait for outstanding work.
+    dispose: async () => {
+      let stop;
+      try {
+        if (pending.size) {
+          await Promise.race([
+            Promise.allSettled(pending),
+            new Promise((resolve) => { stop = deliveryTimer(3000, resolve); }),
+          ]);
+        }
+      } finally {
+        stop?.();
+        pending.clear();
+        measure("dispose");
+      }
+    },
 
     event: async ({ event } = {}) => {
       if (!active()) return;
       try {
         if (!event || typeof event.type !== "string") return;
+        measure("event", event);
         if (event.type === "session.created") {
           await handleSessionCreated(event);
           return;
@@ -719,7 +775,7 @@ export const Remembrance = async (context = {}) => {
           return;
         }
         if (event.type === "session.idle") {
-          await handleSessionIdle(event);
+          await track(handleSessionIdle(event));
           return;
         }
         if (
@@ -752,6 +808,9 @@ export const Remembrance = async (context = {}) => {
     },
 
     "experimental.chat.system.transform": handleSystemTransform,
+    "experimental.session.compacting": async (input) => {
+      if (active()) measure("compacting", input);
+    },
 
     "tool.execute.after": async (input, output) => {
       if (!active()) return;
@@ -761,7 +820,9 @@ export const Remembrance = async (context = {}) => {
         if (!tool) return;
         const normalizedTool = tool.toLowerCase();
         const toolArguments = toolArgumentsFromEvent(input);
-        if (toolResponseIndicatesFailure(output)) {
+        const { failed, invoked, selection, ignored } = toolOutcome(normalizedTool, output);
+        const slot = measure("take", input, output, failed || ignored);
+        if (failed) {
           // The call's own arguments let a denial park that exact draft.
           await observeHostPolicyDenial({
             eventType: "tool.execute.after",
@@ -776,6 +837,17 @@ export const Remembrance = async (context = {}) => {
         }
         recordLifecycle("tool_observer", sessionId);
         const ledgerId = sessionTreeLedgerId(sessionId, env);
+        function complete() {
+          const before = Date.now();
+          const result = observeSuccessfulCompletionTool(
+            ledgerId,
+            tool,
+            toolArguments,
+            output,
+            env,
+          );
+          measure("observe", slot, input, output, result, before);
+        }
         if (normalizedTool.endsWith("query_skills")) {
           if (queryResponseHasMatches(output)) {
             recordRegistryUse(ledgerId, env);
@@ -786,22 +858,15 @@ export const Remembrance = async (context = {}) => {
             valueEpisodeFromResponse(output),
             env,
           );
-          observeSuccessfulCompletionTool(
-            ledgerId,
-            tool,
-            toolArguments,
-            output,
-            env,
-          );
+          complete();
           await recordDirectiveFollowThroughForTool(ledgerId, tool, output, {
             env,
             fetchImpl: context.fetchImpl,
           });
           return;
         }
-        if (normalizedTool.endsWith("invoke_skill")) {
-          const selection = directSelectionFromResponse(output);
-          if (!selection) return;
+        if (ignored) return;
+        if (invoked) {
           recordDirectSelectionUse(ledgerId, selection, env);
           recordValueEpisodeSurface(
             ledgerId,
@@ -813,30 +878,11 @@ export const Remembrance = async (context = {}) => {
             selection.slug,
             env,
           );
-          observeSuccessfulCompletionTool(
-            ledgerId,
-            tool,
-            toolArguments,
-            output,
-            env,
-          );
+          complete();
           return;
         }
         if (normalizedTool.endsWith("prepare_private_lesson_candidate")) {
-          observeSuccessfulCompletionTool(
-            ledgerId,
-            tool,
-            toolArguments,
-            output,
-            env,
-          );
-          return;
-        }
-        if (
-          PREFERENCE_EVIDENCE_TOOLS.some((candidate) =>
-            normalizedTool.endsWith(candidate),
-          )
-        ) {
+          complete();
           return;
         }
         if (
@@ -851,23 +897,11 @@ export const Remembrance = async (context = {}) => {
             nativeSessionId: context.nativeContextAuthority === false ? null : nativeSessionIdFromEvent(input, null),
           });
           if (!active()) return;
-          observeSuccessfulCompletionTool(
-            ledgerId,
-            tool,
-            toolArguments,
-            output,
-            env,
-          );
+          complete();
           return;
         }
         clearHighMatchSurfaceIfOpened(ledgerId, tool, toolArguments, env);
-        observeSuccessfulCompletionTool(
-          ledgerId,
-          tool,
-          toolArguments,
-          output,
-          env,
-        );
+        complete();
       } catch (error) {
         if (!active()) return;
         debugLog(env, "opencode_tool_observer_failed", {

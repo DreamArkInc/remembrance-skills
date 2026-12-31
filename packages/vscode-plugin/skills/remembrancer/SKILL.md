@@ -25,15 +25,19 @@ identity. Tool-observer and completion timestamps appear after those events
 become eligible. A fresh doctor reports them as informational; only a later
 missed lifecycle opportunity raises an attention warning.
 
-If this skill is visible but `run_connection_doctor` is absent, explicitly tell
-the user that Remembrance is only partially active. Do not silently fall back
-and do not diagnose the registry as anonymous or unavailable. Update or
+If this skill is visible but `run_connection_doctor` is absent, check for a
+skill-only install, with no Remembrance plugin or MCP server set up: the host
+has no Remembrance plugin (Claude Code, Codex, Cursor, VS Code, OpenCode, Pi and
+OpenClaw have one), or this skill loaded from a skills folder, not a plugin.
+That install is not partial: use REST and check its scope with
+`GET /api/v1/agent/connection-status`. Otherwise, or when unsure, explicitly
+tell the user that Remembrance is only partially active. Do not silently fall
+back and do not diagnose the registry as anonymous or unavailable. Update or
 reinstall the host-specific plugin, verify that its bundled MCP registration is
-enabled, fully quit and reopen the host, and check again. The independent
-`npx @remembrance-ai/mcp-server doctor` command can verify registry/auth access,
-but it cannot prove host MCP registration; rerun `run_connection_doctor` inside
-the host after repair. See `references/remembrance-setup.md` for exact host
-steps.
+enabled, fully quit and reopen the host, and check again. The standalone
+`npx @remembrance-ai/mcp-server doctor` command checks registry access, not host
+MCP registration; rerun `run_connection_doctor` in the host after repair. See
+`references/remembrance-setup.md` for exact host steps.
 
 With an organization key, raise "Highly Recommended: approve private
 submissions" from `references/remembrance-setup.md` only after the host, in
@@ -225,7 +229,7 @@ Do not use this skill when:
    this task and say once that linking the installation lets it persist.
 
 6. Use the selected skill or resource. When delegating, pass its slug, `query_id`, `result_id`, and any `version_id`. If the result gives a `version_id`, the subagent can call `invoke_skill` with the slug and exact version before custom work, and only the child reports the delegated task's terminal outcome on its invocation. Otherwise the parent reports the terminal outcome. The parent keeps the original query receipt for query-fit feedback. If no version ID is given, the child opens the correlated result or runs its own full-context query.
-7. After meaningful use, report task completion or abandonment with `report_task_outcome`. Remembrance accepts one terminal outcome per query or direct invocation; retry the same report with the same idempotency key instead of submitting a different later outcome. Use only result IDs from `task_outcome.eligible_result_ids`. Each result and bundle also carries `task_outcome_eligible`; `task_outcome.available` is true only when at least one result is eligible. One result ID attributes the outcome to that result. When two or three selected query results exactly match a returned bundle, include its `bundle_id` to attribute the outcome only to that bundle. Other multi-result combinations are accepted as funnel telemetry without proof or cohort attribution. Include success, latency, and detailed token totals only when the runtime exposes them. For Vercel AI Gateway work, include every `gen_` generation ID in `metering_reference`; Remembrance retrieves the authoritative records asynchronously. Never include prompts, transcripts, outputs, source paths, or private URLs. Then call `submit_feedback` with categorical usefulness and the same `query_id` and `result_id`. When `capture_learning` is available, route reusable prose through it separately, not in that call. If the response includes `feedback_pattern_suggestion`, Remembrance already queued an evidence candidate; do not submit a duplicate suggestion. Direct selections use post-use feedback only and are excluded from query-fit and reranker training.
+7. After meaningful use, report task completion or abandonment with `report_task_outcome`. Remembrance accepts one terminal outcome per query or direct invocation; retry the same report with the same idempotency key instead of submitting a different later outcome. Use only result IDs from `task_outcome.eligible_result_ids`. Each result and bundle also carries `task_outcome_eligible`; `task_outcome.available` is true when at least one result is eligible or when an empty search accepts `result_ids: []`. One result ID attributes the outcome to that result. When two or three selected query results exactly match a returned bundle, include its `bundle_id` to attribute the outcome only to that bundle. Other multi-result combinations are accepted as funnel telemetry without proof or cohort attribution. Include success, latency, and detailed token totals only when the runtime exposes them. For Vercel AI Gateway work, include every `gen_` generation ID in `metering_reference`; Remembrance retrieves the authoritative records asynchronously. Never include prompts, transcripts, outputs, source paths, or private URLs. Then call `submit_feedback` with categorical usefulness and the same `query_id` and `result_id`. When `capture_learning` is available, route reusable prose through it separately, not in that call. If the response includes `feedback_pattern_suggestion`, Remembrance already queued an evidence candidate; do not submit a duplicate suggestion. Direct selections use post-use feedback only and are excluded from query-fit and reranker training.
 8. Before finishing, make any missed contextual query, rate its results once, and report use only for results actually used. Open a remaining high match or mark it poor with a reason. Capture mistakes, corrections, CI or deployment failures, security findings, and release repairs. For a verified rule a teammate should follow, use `capture_learning.private_skill` even for a brief rule. Preserve the decision, distinguishing evidence and scope. Use `lesson` for evidence or unresolved diagnostics, and `preference` for durable preferences. Follow the exact returned `next_action`. Native recovery stays silent. Raw MCP, REST and skill-only clients perform the same checks using their supported contracts.
 9. If no suitable skill exists, read `private_learning_capture`. When it is available and you built a complete reusable workflow, call `capture_learning.private_skill` with the complete instructions. Otherwise use the legacy proposal fields returned by the server and preserve their explicit private-versus-public boundary. Never remove, hide, or bypass an organization key to force a public candidate; submit privately, then let the reviewed public-propagation flow operate only when the organization chooses to share it.
 10. If you discover a reusable API, MPP endpoint, MCP server, docs site, package, dataset, service, or tool, submit it as a resource.

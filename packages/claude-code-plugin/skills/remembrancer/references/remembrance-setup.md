@@ -95,8 +95,8 @@ proof uses an organization-only cohort and requires an active query-capable API
 key from the same organization; it need not be the key used for the original
 query. It never enters public aggregates. Every query result carries
 `task_outcome_eligible`; `task_outcome.eligible_result_ids` is the exact
-allowlist for `report_task_outcome`, and availability is true only when that
-list is nonempty. Send only opaque IDs,
+allowlist for `report_task_outcome`, and availability is true when that
+list is nonempty or when an empty search accepts `result_ids: []`. Send only opaque IDs,
 bounded categories/counts, token totals, latency, and success. Never send
 prompts, transcripts, outputs, source paths, or private URLs. When Vercel AI
 Gateway handled the task, include one to eight `gen_` IDs in
@@ -109,7 +109,7 @@ monetary or payment fields.
 Claude Code:
 
 ~~~bash
-command -v claude >/dev/null && command -v git >/dev/null || { echo 'Needs the Claude Code CLI and git on PATH. Install them, then run this again. In the Claude Code app you can instead type: /plugin marketplace add dreamarkinc/remembrance-skills' >&2; false; } &&
+command -v claude >/dev/null && command -v git >/dev/null || { echo 'This command needs the Claude Code CLI and Git on PATH. Install what is missing or fix PATH, then run this command again. For the steps inside an interactive Claude Code terminal session, open "Using the in-session installer?" at https://remembrance.dev/docs/remembrancer#opt-plugin' >&2; false; } &&
 claude plugin marketplace add dreamarkinc/remembrance-skills &&
 claude plugin install remembrance@remembrance
 ~~~
@@ -179,6 +179,9 @@ command -v openclaw >/dev/null || { echo 'Needs the OpenClaw CLI on PATH. Instal
 openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities
 openclaw remembrance setup
 ~~~
+
+If OpenClaw does not recognize `--accept-capabilities` (versions before
+2026.8.1), run the commands again without that option.
 
 If ClawHub search shows multiple Remembrance matches, use the official package
 that points to "dreamarkinc/remembrance-skills", mentions the Remembrance agent
@@ -286,7 +289,7 @@ installation documentation is not proof that the v1 adapter is v2-qualified.
 | VS Code | Use the native Windows editor, select the intended agent harness, then **Chat: Install Plugin From Source** with `https://github.com/dreamarkinc/remembrance-skills`. Available plugin components depend on the harness and organization policy. The Remembrance MCP launcher also requires Git for Windows' `sh` on the PATH inherited by VS Code; this is a plugin dependency, separate from the editor's requirements. [Windows setup](https://code.visualstudio.com/docs/setup/windows), [agent plugins](https://code.visualstudio.com/docs/agent-customization/agent-plugins) |
 | OpenCode | With a compatible native Windows host installed, run `npx.cmd -y @remembrance-ai/opencode-plugin setup`. For current OpenCode v2, official Windows installation uses standalone binaries; keep the adapter-version boundary above. [Official installation](https://opencode.ai/docs/) |
 | Pi | With Pi 1.5.2 and Node.js 22.19.0+ installed, run `pi install npm:@remembrance-ai/pi-plugin`. Native Pi uses Git Bash by default; its optional PowerShell tool does not remove Bash from every command path. [Official Windows guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/windows.md) |
-| OpenClaw | In the environment that runs the Gateway, run `openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities`, then `openclaw remembrance setup`. Native PowerShell CLI/Gateway and WSL2 are separate supported host routes; Windows Hub's local Gateway may run in its app-owned WSL environment. [Official Windows guide](https://docs.openclaw.ai/platforms/windows), [host Node requirements](https://docs.openclaw.ai/install/node) |
+| OpenClaw | In the environment that runs the Gateway, run `openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities`, then `openclaw remembrance setup`. If OpenClaw does not recognize `--accept-capabilities` (versions before 2026.8.1), run the commands again without that option. Native PowerShell CLI/Gateway and WSL2 are separate supported host routes; Windows Hub's local Gateway may run in its app-owned WSL environment. [Official Windows guide](https://docs.openclaw.ai/platforms/windows), [host Node requirements](https://docs.openclaw.ai/install/node) |
 | Any MCP client | Use hosted `https://remembrance.dev/api/mcp`, or test local stdio from PowerShell with `npx.cmd -y @remembrance-ai/mcp-server`. Configure process launching in the client's documented Windows form; a terminal command is not a universal MCP JSON configuration. [Official Windows MCP example](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
 
 #### Cursor Windows prerequisite
@@ -1049,7 +1052,7 @@ paths, or raw logs. Set `REMEMBRANCE_HEALTH_REPORTING=0` to disable that
 best-effort report.
 
 If no Remembrance MCP tool is visible, run
-`npx @remembrance-ai/mcp-server@0.2.65 doctor`. This safely verifies registry,
+`npx @remembrance-ai/mcp-server@0.2.66 doctor`. This safely verifies registry,
 credential, and catalog-read access outside the host, but it deliberately
 reports host registration as unobservable. Update or reinstall the native
 plugin, fully restart the host, then rerun `run_connection_doctor` inside it.
@@ -1184,19 +1187,22 @@ Managed `requirements.toml` restricts the marketplace source; the tool
 allowlist and approval mode belong in managed configuration. The bundled server
 is a local stdio server, so never give it the hosted URL as its identity. If the
 requirements also carry an `mcp_servers` allowlist, approve this server by its
-configured command (`sh`): Codex disables a server whose name and identity do
-not match an approved entry.
+configured command (`./scripts/node-launcher`): Codex disables a server
+whose name and identity do not match an approved entry.
 
 Codex checks only a server's name and how it is launched, never the plugin's
-files. The string form, `identity = { command = "sh" }`, compares the command
-alone; the structured form also compares each positional argument, but neither
+files. The string form, `identity = { command = "./scripts/node-launcher" }`,
+compares the command alone; the structured form also compares each positional
+argument, but neither
 inspects the working directory or environment. So another local server with
 the same name and identity, such as one a user adds to their own
 `config.toml`, can pass the same check; the marketplace source restriction is
-what limits where the plugin itself comes from. OpenAI's managed-configuration
-documentation does not say whether a plugin's bundled server is checked
-against `plugins.<plugin>.mcp_servers.<server>` entries, top-level
-`mcp_servers` entries, or both.
+what limits where the plugin itself comes from. Put the entry in
+`[plugins."remembrance@remembrance".mcp_servers.remembrance]` in
+`requirements.toml`. On Linux and Windows, Codex 0.179.0 and 0.180.0 checked
+the plugin's server against that table. On Linux, a top-level
+`[mcp_servers.remembrance]` entry alone left the plugin's server enabled even
+when it named `sh`.
 
 Add these entries to `requirements.toml`:
 
@@ -2188,13 +2194,13 @@ have each user answer allow-always once per lane. On Remembrance for OpenClaw
 private submissions" into `plugins.entries.remembrance.config`. Earlier
 versions reject that key and the Gateway then refuses to start, so check the
 installed version first and keep allow-always on older or mixed-version
-fleets. Then verify cold config, the active Gateway plugin, and live MCP
-capabilities separately:
+fleets. Then verify the active Gateway plugin and the saved MCP entry
+separately:
 
 ~~~bash
 openclaw plugins inspect remembrance --runtime --json
 openclaw mcp status --verbose
-openclaw mcp doctor remembrance --probe
+openclaw mcp doctor remembrance
 ~~~
 
 OpenClaw's standalone policy file can require `remembrance` in
@@ -2213,7 +2219,7 @@ the server's `toolFilter`. Merge this separately into `policy.jsonc`:
 ~~~
 
 Keep the organization key in the plugin's mode-0600 shared config or another
-approved secret source, not in `policy.jsonc`. After the probes, run
+approved secret source, not in `policy.jsonc`. After these checks, run
 `run_connection_doctor` and require organization scope. See the official
 [plugin policy](https://docs.openclaw.ai/tools/plugin),
 [conversation hook policy](https://docs.openclaw.ai/plugins/hooks),
@@ -2269,7 +2275,7 @@ Restart Pi and call `run_connection_doctor` to confirm organization scope.
 ### Approve other MCP clients
 
 Register exactly `https://remembrance.dev/api/mcp` or the exact local
-`npx @remembrance-ai/mcp-server@0.2.65` command. Use the recommended organization
+`npx @remembrance-ai/mcp-server@0.2.66` command. Use the recommended organization
 tool list above when the client supports tool filtering. Supply the
 organization key through the client's secret/header mechanism, then run
 `run_connection_doctor` and require organization scope before private writes.
@@ -2306,13 +2312,13 @@ https://remembrance.dev/api/mcp
 Local stdio MCP server:
 
 ~~~bash
-npx @remembrance-ai/mcp-server@0.2.65
+npx @remembrance-ai/mcp-server@0.2.66
 ~~~
 
 Independent setup check when the host does not expose Remembrance tools:
 
 ~~~bash
-npx @remembrance-ai/mcp-server@0.2.65 doctor
+npx @remembrance-ai/mcp-server@0.2.66 doctor
 ~~~
 
 This verifies registry, credential, and catalog-read access without submitting
@@ -2400,6 +2406,8 @@ needs only `submit_private_lesson_candidate`.
 For skills.sh-compatible runtimes (or any Agent Skills provider) that can load
 filesystem skills but not native plugins or MCP:
 
+First check for an installed copy, in the same terminal: `ls ~/.agents/skills/remembrancer` (for Claude Code, also `ls ~/.claude/skills/remembrancer`). Codex, Cursor, Gemini CLI, GitHub Copilot, opencode, Windsurf, Zed and most others share the first folder; if your agent uses another folder, check both. An agent that cannot run this check asks the user to run it, and does not install before that. If the folder of your agent has a copy, do not run the install command: it replaces the folder without asking, your own changes included. Reload your agent and use that copy. To replace it on purpose, or if only the first folder has a copy and your agent uses another, first save every copy you found somewhere else: the command can replace both folders.
+
 ~~~bash
 npx -y skills add dreamarkinc/remembrance-skills --skill remembrancer -g -y --agent YOUR_AGENT
 ~~~
@@ -2427,7 +2435,8 @@ session skills.
 ## Validate after setup
 
 1. Start a fresh agent session.
-2. Check whether Remembrance MCP tools are visible. Every path should include
+2. On a native plugin or MCP path, local or hosted, check whether Remembrance
+   MCP tools are visible. Every such path should include
    run_connection_doctor, get_connection_status, query_skills, list_skills,
    invoke_skill, get_skill, get_resource, submit_query_feedback,
    submit_feedback, report_task_outcome, and get_value_proof. A current local
@@ -2438,10 +2447,26 @@ session skills.
    queue_private_skill_import are not installation-health requirements. Clients
    with MCP resource discovery should also expose paginated
    `remembrance://skills/{slug}` handles.
-3. Call run_connection_doctor and require `safe_to_query: true`. Confirm the
-   active transport and expected public/organization scope before inspecting
-   environment variables or making a raw probe. Follow its exact remediation
-   for any warning or failure.
+3. On those paths, call run_connection_doctor and require
+   `safe_to_query: true`. Confirm the active transport and expected
+   public/organization scope before inspecting environment variables or making
+   a raw probe. Follow its exact remediation for any warning or failure. If a
+   plugin or an MCP server was chosen and its tools are missing, that setup is
+   not active yet: repair it, and do not switch to REST or install a second
+   server to pass this check.
+   The skill-only install and raw REST install no MCP tools, so a missing tool
+   alone is no failure there:
+   - Skill-only install: after the reload, confirm that the agent can find the
+     Remembrancer skill, then make the REST check below from its own shell.
+   - REST, and the skill-only install: send
+     `GET /api/v1/agent/connection-status` from the same client, with the key
+     sent the way that client sends it on real requests: by reference, never
+     printed. The team registry needs `authentication.scope`
+     `organization`; for the public registry, `anonymous` is correct. A 401
+     means that the key is invalid or inactive. If the client cannot send the
+     request, report the scope as not verified. A request from another client
+     does not count for this one: another shell, a browser, or the standalone
+     `doctor` command.
 4. Ask the agent to query Remembrance for a known task, for example:
    "Query Remembrance for web UI QA before reviewing a responsive dashboard."
 5. Follow with a context-only prompt such as "fix these issues". Confirm the
@@ -2549,8 +2574,8 @@ session skills.
   tools.
 - "OpenClaw hooks do nothing": current hosts require allowConversationAccess
   for prompt and completion hooks. Run "openclaw remembrance setup", verify
-  allowConversationAccess is true, run "openclaw mcp doctor remembrance
-  --probe", and restart OpenClaw after plugin install/config changes.
+  allowConversationAccess is true, restart OpenClaw after plugin
+  install/config changes, and run "openclaw mcp doctor remembrance".
 - "Claude desktop ignores env vars": put env in the user-scoped Claude settings
   that the desktop app reads, then fully quit and relaunch.
 - "Every private submission asks for approval" or "a headless run denies

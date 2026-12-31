@@ -81,6 +81,7 @@ import {
   withoutPrivateKeySearch,
   writeHookOutputAndExit,
 } from "./hook-core.mjs";
+import { keepAllowedFigures, sweepAllowedFigures, withClientVersion } from "./turn-figures.mjs";
 
 // VS Code 1.133 names a subagent only in SubagentStart and SubagentStop.
 declareSubagentIdentityUnavailable();
@@ -150,8 +151,10 @@ export function buildQueryPayload(
 }
 
 export async function handleHookInput(input, options = {}) {
+  const started = Date.now();
   const env = options.env ?? process.env;
-  const fetchImpl = options.fetchImpl ?? fetch;
+  sweepAllowedFigures(env);
+  const fetchImpl = withClientVersion(options.fetchImpl ?? fetch);
   // Every preference read and write of this prompt names the host's project,
   // as the session-start read does.
   const projectPath = input?.cwd ?? null;
@@ -417,6 +420,14 @@ export async function handleHookInput(input, options = {}) {
           })
         : null,
     );
+  }
+  try {
+    // The host stops this hook at 15 s and Windows file checks are slow, so a
+    // late hook returns its output instead of keeping the answer.
+    const late = (options.platform ?? process.platform) === "win32" && Date.now() - started >= 8000;
+    keepAllowedFigures(input, response, { env, dest: fetchImpl.dest, late });
+  } catch {
+    // Without a kept answer no figure is sent.
   }
   // A search sent without a session read organization settings only; while
   // the warm-up it started can bring one, the snapshot names the recovery

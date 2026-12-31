@@ -13,6 +13,14 @@ const POLICY_HOLD =
 
 export function createRemembranceExtension(options = {}) {
   const core = { ...hookCore, ...options.core };
+  // before_agent_start joins the bounded context to the system prompt with a
+  // blank line, so those two characters come out of Pi's limit.
+  const hostBudget =
+    core.HOOK_CONTEXT_BUDGETS.pi ?? core.HOOK_CONTEXT_BUDGETS.opencode;
+  const budget = {
+    ...hostBudget,
+    maxChars: hostBudget.maxChars - "\n\n".length,
+  };
   // Read live credentials without mutating the host process environment. The
   // overlay also follows credential rotation while child processes get the
   // complete current environment and only these two trusted host markers.
@@ -164,8 +172,6 @@ export function createRemembranceExtension(options = {}) {
           }),
         ]);
         if (!active(local, ctx)) return;
-        const budget =
-          core.HOOK_CONTEXT_BUDGETS.pi ?? core.HOOK_CONTEXT_BUDGETS.opencode;
         const preferences = snapshot
           ? core.preferenceSnapshotText(snapshot, budget)
           : null;
@@ -211,6 +217,9 @@ export function createRemembranceExtension(options = {}) {
       // become a fresh user instruction or a private-source producer.
       if (!["interactive", "rpc"].includes(event.source))
         return { action: "continue" };
+      // A held session refuses every request, so each prompt lifts the hold and
+      // tries again. It is held once more when the search fails.
+      local.blocked = false;
       local.prompt = null;
       local.delivered = false;
       local.completed = false;
@@ -223,8 +232,7 @@ export function createRemembranceExtension(options = {}) {
         local.scope = scope();
         health("prompt_hook", ctx);
         const result = await core.runPromptHook(event.text, {
-          ...(core.HOOK_CONTEXT_BUDGETS.pi ??
-            core.HOOK_CONTEXT_BUDGETS.opencode),
+          ...budget,
           env,
           fetchImpl: local.fetchImpl,
           projectPath: ctx.cwd,

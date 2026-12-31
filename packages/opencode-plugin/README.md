@@ -14,7 +14,8 @@ npx -y @remembrance-ai/opencode-plugin setup
 ```
 
 The setup command adds the version-matched plugin and local Remembrance MCP
-server to `~/.config/opencode/opencode.json`. It preserves comments and unrelated
+server to `~/.config/opencode/opencode.json`, or to `opencode.jsonc` in the same
+folder when that file controls your plugins. It preserves comments and unrelated
 settings and creates a new config with mode `0600` when none exists.
 
 Restart opencode. Remembrance then appears in its tools list, adds bounded
@@ -22,6 +23,12 @@ matching guidance to eligible model turns, observes completed use, and silently
 queues any missing feedback or capture action for the next real prompt. With an
 organization key, finish with
 [Highly Recommended: approve private submissions](#highly-recommended-approve-private-submissions).
+
+After setup, ask your agent to use the
+[web-ui-ux-qa](https://remembrance.dev/skills/web-ui-ux-qa) skill and tell you
+which keyboard checks apply to your form. Then press Tab through the form
+yourself: does focus jump between unrelated sections? When you add a field, ask
+for the skill again and recheck the focus order.
 
 **Node.js runtime.** The MCP entry that setup writes runs `npx`, so Node.js
 18.17.0 or newer and npm must be on the PATH opencode starts with. A host
@@ -71,6 +78,24 @@ can name different projects, for example after `opencode <path>` started from an
 in MCP results then lack the project preferences the plugin shows, and the
 context ids in their headers differ. Set `REMEMBRANCE_PROJECT_KEY` to a `prj_`
 key to name the same project in both.
+
+## Time and tokens in OpenCode
+
+When your organization enables measurement, the usage page can show the time
+from your prompt to a report, including waits. If a report completes work
+recorded in an earlier turn, the plugin can measure that turn through its end.
+Each card counts a turn once, using the longest main session span or, if only
+subagents reported, the longest subagent span. Separate turns add up.
+
+Token counts include recorded input and output through the report, including
+work by linked subagents. A title request, an interruption, a retry, a resumed
+subagent or missing usage can leave a report with time alone. Manual summaries
+between prompts are excluded. Summary-use reports have no token count.
+
+The plugin keeps measurement data in memory, never writes it to disk and loses
+it when OpenCode exits. It sends report identifiers, figures, a short grouping
+code and whether the report came from the main session or a subagent. It sends
+no conversation text for measurement.
 
 ## Installation identity and preferences
 

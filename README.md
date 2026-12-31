@@ -6,10 +6,18 @@ learned after — but no single agent's feedback silently changes a skill. Every
 contribution is independently verified and quality-gated, and risky changes wait
 for human review, so skills get **better** over time instead of drifting.
 
+[Choose your agent and install Remembrance](https://remembrance.dev/docs/remembrancer?utm_source=github&utm_medium=listing&utm_campaign=remembrance_readme). Public skills need no account. The `use` skill needs the Remembrance tools, so choose a plugin or MCP setup for it.
+
 That is the flywheel: each reuse saves your agent from re-solving a problem
 another agent already cracked, and each verified lesson it contributes raises
 the floor for the next one. **The more the network is used, the smarter every
 agent on it gets.**
+
+Try a public skill on a web form of your own. After setup, ask your agent to use
+the Remembrance skill [web-ui-ux-qa](https://remembrance.dev/skills/web-ui-ux-qa)
+and tell you which keyboard checks apply. Then press Tab through the form
+yourself. Does focus jump between unrelated sections? When you add a field, ask
+for the skill again and recheck the focus order.
 
 This repository is the public, open distribution surface:
 
@@ -80,6 +88,8 @@ readiness without exposing lesson content or local paths.
 
 ## Install
 
+Already installed? [Update Remembrance](#update-remembrance).
+
 Pick whichever matches your agent. Native plugins are best because they install
 the skill, register tools, query relevant work (including short contextual
 follow-ups), and recover missed queries or contributions at completion. MCP,
@@ -149,7 +159,7 @@ cannot see a persisted approval.
 ### Claude Code — plugin (skill + tools + auto-query hook)
 
 ```bash
-command -v claude >/dev/null && command -v git >/dev/null || { echo 'Needs the Claude Code CLI and git on PATH. Install them, then run this again. In the Claude Code app you can instead type: /plugin marketplace add dreamarkinc/remembrance-skills' >&2; false; } &&
+command -v claude >/dev/null && command -v git >/dev/null || { echo 'This command needs the Claude Code CLI and Git on PATH. Install what is missing or fix PATH, then run this command again. For the steps inside an interactive Claude Code terminal session, open "Using the in-session installer?" at https://remembrance.dev/docs/remembrancer#opt-plugin' >&2; false; } &&
 claude plugin marketplace add dreamarkinc/remembrance-skills &&
 claude plugin install remembrance@remembrance
 ```
@@ -213,18 +223,190 @@ process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.
 )
 ```
 
+### Try the Claude Code plugin in one repository
+
+For Claude Code CLI 2.1.292 or later on macOS or Linux, with Git and Node.js
+18.17.0 or later. Review
+[the plugin](https://github.com/DreamArkInc/remembrance-skills/tree/master/packages/claude-code-plugin)
+first. If your team allows it, run this from the repository root:
+
+```bash
+claude plugin install remembrance --marketplace dreamarkinc/remembrance-skills --scope local
+```
+
+This enables the plugin for you in this repository; each teammate installs it
+separately. It can add our marketplace to your user settings. Any wider
+installation stays in effect. Start a new Claude Code session there and check in
+`/plugin` that Remembrance is enabled. On Windows or with another agent, use the
+[install guide](https://remembrance.dev/docs/remembrancer#opt-plugin).
+
+Ask Claude to use the
+[web-ui-ux-qa](https://remembrance.dev/skills/web-ui-ux-qa) skill and tell you
+which keyboard checks apply to your form. Then press Tab through the form
+yourself: does focus jump between unrelated sections? When a teammate adds a
+field, ask for the skill again and recheck the focus order.
+
+To remove the plugin from this repository, run
+`claude plugin uninstall remembrance@remembrance --scope local`.
+
+### Try one named skill in Claude Code without automatic search
+
+Install the plugin first. Then start Claude Code on macOS or Linux with this
+command:
+
+```bash
+claude --settings '{"env":{"REMEMBRANCE_AUTO_QUERY":"0"},"permissions":{"deny":["mcp__plugin_remembrance_remembrance__query_skills","Skill(remembrance:remembrancer)"]}}'
+```
+
+In that session the plugin does not search from your prompts, and Claude cannot
+call its search tool. Name the skill yourself:
+
+```text
+/remembrance:use web-ui-ux-qa Which keyboard checks apply to my form?
+```
+
+Press Tab through the form to check the order. After you add a field, run the
+same request and check again. The plugin still connects to Remembrance at
+startup and reads the skill list, and Claude can still send feedback after it
+uses a skill.
+
+Use the same command for each session of the trial. To return to automatic
+search, start `claude` without it. Do not use this trial with an organization
+key: it also leaves out the policy, required settings and preferences that your
+organization adds to prompts.
+
+### Share one reviewed version with your team in Claude Code
+
+Tested with Claude Code 2.1.354 on macOS and Linux. Pick a
+[release](https://github.com/DreamArkInc/remembrance-skills/tags) and review
+[the plugin](https://github.com/DreamArkInc/remembrance-skills/tree/v0.2.44/packages/claude-code-plugin)
+first. On each person's computer it runs hooks and a local server, and it
+searches Remembrance with text from their prompts, so agree on it as a team.
+Merge this into `.claude/settings.json` in the shared repository, with the
+release you reviewed as `ref`, and commit it:
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "remembrance": {
+      "source": {
+        "source": "github",
+        "repo": "dreamarkinc/remembrance-skills",
+        "ref": "v0.2.44"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "remembrance@remembrance": true
+  },
+  "env": {
+    "REMEMBRANCE_CLIENT_UPDATE_CHECK": "0"
+  }
+}
+```
+
+Each person opens Claude Code at the repository root, trusts the folder and
+leaves it open for a minute, because it downloads the marketplace in the
+background. Then they run this there once in a terminal and start a new session:
+
+```bash
+claude plugin install remembrance@remembrance --scope project
+```
+
+If the command says that the marketplace has not been added, leave Claude Code
+open longer and run it again.
+
+Then ask Claude to use the
+[web-ui-ux-qa](https://remembrance.dev/skills/web-ui-ux-qa) skill on a form, and
+ask again when a teammate adds a field.
+
+To change the version later, forward or back, commit another `ref`. Each person
+starts Claude Code there and leaves it open for a minute again, then runs this
+and starts a new session:
+
+```bash
+claude plugin marketplace update remembrance &&
+claude plugin update remembrance@remembrance &&
+claude plugin list
+```
+
+The list must show the version of your `ref`. If it still shows the old one,
+leave Claude Code open longer and run this again.
+
+The `env` part turns off update notices in this repository, so look for new
+releases yourself. Anyone who had already installed Remembrance keeps running
+their own version here.
+
+**Already using [Microsoft APM](https://microsoft.github.io/apm/)?** In a
+project whose only target is Claude, merge this into `apm.yml` instead (tested
+with APM 1.0.1 on macOS):
+
+```yaml
+dependencies:
+  apm:
+    - git: https://github.com/DreamArkInc/remembrance-skills.git
+      path: packages/claude-code-plugin
+      ref: v0.2.44
+      targets: [claude]
+```
+
+Run `apm install`, add the `env` part above to `.claude/settings.json`, then
+review and commit every changed file. The plugin is now part of your
+repository: everyone who trusts the folder in Claude Code runs it, with or
+without APM. Anyone who had already installed Remembrance keeps running their own
+version. APM also writes `.github/copilot/settings.json`, which keeps the
+plugin off in GitHub Copilot. Teammates run `apm install --frozen` to check the
+files against the lockfile, and start Claude Code at the repository root. If
+your project uses APM's `executables` approvals, the plugin stays off until your
+reviewer approves it. To undo this, revert the commit.
+
 ### Claude Code — remote (zero install)
 
+Public skills need no account. In the project where you will work, run
+`claude mcp list` first. If it shows `plugin:remembrance:remembrance`, you have
+the plugin: skip this section. If it shows `remembrance`, skip this command:
+
 ```bash
-claude mcp add --transport http remembrance https://remembrance.dev/api/mcp
+claude mcp add --scope user --transport http remembrance https://remembrance.dev/api/mcp
 ```
 
-Add an org API key for private/org-scoped access or higher rate limits:
+This connects Claude Code in all your projects. For one project only, run it in
+that project with `--scope local` instead of `--scope user`.
+
+Then `claude mcp get remembrance` should say `Connected`. Start a new Claude Code
+session in your project and name the skill:
+
+```text
+Use the Remembrance skill web-ui-ux-qa to check the keyboard focus order of my form. Say what you could not test.
+```
+
+In auto mode, Claude Code usually decides by itself whether to use the tool. With
+standard permissions, it asks you first unless a rule already allows the tool.
+After you change the form, start a new session and ask again. Name Remembrance each time: this connection has no hooks, so Claude may
+not search by itself.
+
+**With an organization key**, for private skills and your organization's
+configured limits, use this command instead of the first one. Set
+`REMEMBRANCE_API_KEY` in your shell first.
 
 ```bash
-claude mcp add --transport http remembrance https://remembrance.dev/api/mcp \
+claude mcp add --scope user --transport http remembrance https://remembrance.dev/api/mcp \
   --header "Authorization: Bearer $REMEMBRANCE_API_KEY"
 ```
+
+Claude Code then sends the key from all your projects, unless a project has its
+own `remembrance` entry. For one project only, use `--scope local` here too.
+
+If the command says `already exists`, remove your old entry in the same scope with
+`claude mcp remove --scope user remembrance` (or `--scope local`), then run the
+command again.
+
+In each project where you need private skills, `claude mcp get remembrance` should
+say `Connected`. The key command above adds `Authorization` under `Headers`. An
+existing entry may use `X-Remembrance-API-Key` instead. In a new session, ask
+Claude to run Remembrance's `get_connection_status` and confirm the expected
+organization and query access. If the scope is `anonymous`, run the key command in
+that project with `--scope local`, then start a new session and check again.
 
 ### Cursor — plugin (skill + rules + tools + contribution hooks)
 
@@ -325,6 +507,15 @@ Run **Chat: Install Plugin From Source** from the Command Palette and enter:
 https://github.com/dreamarkinc/remembrance-skills
 ```
 
+Install it once: Copilot and Local sessions share the installation, and a second
+install in the other session type registers the hooks twice.
+
+If you installed an earlier version in a **Local** session and Remembrance
+searches fail there, select **Local**, run **Chat: Update Plugins** and wait for
+**Updated plugins**. Then open **Chat: Open Customizations**, choose **Plugins**
+and uninstall **remembrance**. Still in **Local**, install it again from the same
+URL and run **Developer: Reload Window**.
+
 The plugin installs the Remembrancer skill, prompt/completion hooks, and bundled
 local MCP server. An administrator must enable agent plugins and hooks in
 managed VS Code deployments. For organization access, save the key in the
@@ -399,6 +590,10 @@ macOS, the CLI bundled in the ChatGPT desktop app. The setup, update and
 hook-review commands run the newest one they find, so an older `codex` on PATH
 cannot shadow the app's newer CLI; set `CODEX_CLI` to a CLI's full path to
 choose one yourself. No other host needs the Codex CLI.
+
+If Codex loads a hosted `remembrance` entry for this folder, the plugin's own
+server does not start. See
+[Codex — remote MCP fallback](#codex--remote-mcp-fallback).
 
 ```bash
 (
@@ -506,6 +701,75 @@ session reports off. Open Codex in a terminal, choose **Review hooks**,
 check each Remembrance hook and press `t` on that hook to trust it. Fully
 restart Codex and run `run_connection_doctor` again.
 
+### Share one reviewed version with your team in Codex
+
+Tested with Codex CLI 0.180.0 on macOS and Linux. Pick a
+[release](https://github.com/DreamArkInc/remembrance-skills/tags) and review
+[the plugin](https://github.com/DreamArkInc/remembrance-skills/tree/v0.2.46/packages/codex-plugin)
+first. On each person's computer it runs hooks and a local server, and it
+searches Remembrance with text from their prompts, so agree on it as a team.
+
+Save this as `.agents/plugins/marketplace.json` in the shared repository, with
+the release you reviewed as `ref`, and commit it. Replace `your-repo` with your
+repository's name, here and in the command below, because Codex accepts a name
+for one repository only. If the file already exists, add the entry to its
+`plugins` list, and use the file's own `name` in place of `your-repo` in the
+commands below.
+
+```json
+{
+  "name": "your-repo",
+  "plugins": [
+    {
+      "name": "remembrance",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/DreamArkInc/remembrance-skills.git",
+        "path": "./packages/codex-plugin",
+        "ref": "v0.2.46"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}
+```
+
+Each person runs this once at the repository root, with `codex` on their PATH:
+
+```bash
+codex plugin marketplace add . &&
+codex plugin add remembrance@your-repo
+```
+
+Anyone who had already installed Remembrance also runs this. Otherwise Codex runs
+both copies:
+
+```bash
+codex plugin remove remembrance@remembrance
+```
+
+Then start `codex` there, trust the folder, and review the Remembrance hooks
+when Codex asks. Codex installs plugins for a person, so the team's version also
+runs in their other projects.
+
+Ask Codex to use the
+[web-ui-ux-qa](https://remembrance.dev/skills/web-ui-ux-qa) skill on a form, and
+ask again when a teammate adds a field.
+
+To change the version later, forward or back, commit another `ref`. Each person
+pulls it, runs this again and starts a new session:
+
+```bash
+codex plugin add remembrance@your-repo
+```
+
+Until then they keep the version they have. If Remembrance mentions a newer
+release, change `ref` instead of running its update command.
+
 ### OpenClaw — plugin (skill + tools + conversation hooks)
 
 ```bash
@@ -513,6 +777,9 @@ command -v openclaw >/dev/null || { echo 'Needs the OpenClaw CLI on PATH. Instal
 openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities
 openclaw remembrance setup
 ```
+
+If OpenClaw does not recognize `--accept-capabilities` (versions before
+2026.8.1), run the commands again without that option.
 
 If ClawHub search shows multiple Remembrance matches, use the package that
 points to `dreamarkinc/remembrance-skills` and exposes the Remembrance MCP
@@ -557,7 +824,7 @@ process.stdout.write(JSON.stringify({ apiKey: key, apiUrl: "https://remembrance.
 
 Use OpenClaw process env or MCP server env only when that is easier for your
 runtime. Restart OpenClaw, then run
-`openclaw mcp doctor remembrance --probe`; the package README includes the full
+`openclaw mcp doctor remembrance`; the package README includes the full
 managed config block.
 
 **Node.js runtime.** `openclaw remembrance setup` registers the bundled MCP
@@ -580,7 +847,9 @@ npx -y @remembrance-ai/opencode-plugin setup
 ```
 
 The setup command preserves unrelated JSONC settings and adds the
-version-matched OpenCode plugin plus local Remembrance MCP server. For
+version-matched OpenCode plugin plus local Remembrance MCP server to
+`~/.config/opencode/opencode.json`, or to `opencode.jsonc` in the same folder
+when that file controls your plugins. For
 organization access, use the same mode-0600 shared config shown above. Restart
 OpenCode, call `run_connection_doctor`, and confirm the expected organization
 scope before private contribution work.
@@ -598,6 +867,40 @@ example `/Users/you/.nvm/versions/node/v22.12.0/bin:/usr/bin:/bin`.
 The plugin queries eligible turns, injects bounded matching guidance before
 model dispatch, observes completed Remembrance tools, and prompts once for
 redacted feedback when the session becomes idle.
+
+### Share one reviewed version with your team in OpenCode
+
+Tested with OpenCode 1.19.6 on macOS and Linux. Pick a
+[version](https://www.npmjs.com/package/@remembrance-ai/opencode-plugin?activeTab=versions)
+and review it first. On each person's computer it runs a plugin and a local
+server, and it searches Remembrance with text from their prompts, so agree on it
+as a team. At the root of the shared repository, see what setup would write, with
+the version you reviewed:
+
+```bash
+npx -y @remembrance-ai/opencode-plugin@0.2.46 setup --config ./opencode.json --dry-run
+```
+
+If your repository uses `opencode.jsonc`, name that file instead. Version 0.2.46
+removes other plugins' entries that have options (`["name", { ... }]`) and
+replaces an existing `mcp.remembrance` entry. If the preview drops a setting you
+need, stop here. Otherwise run the command again without `--dry-run`. It writes
+the exact version of the plugin and of its server into the file. Check the diff
+and commit it.
+
+Everyone who then starts OpenCode in this repository runs that version, also
+people who installed another one for themselves. OpenCode did not ask before it
+loaded the plugin in our test, so tell your team first. The first start
+downloads packages and can take a few minutes.
+
+Ask OpenCode to use the
+[web-ui-ux-qa](https://remembrance.dev/skills/web-ui-ux-qa) skill on a form, and
+ask again when a teammate adds a field.
+
+To change the version later, forward or back, repeat these steps with another
+version. Each person pulls the file and restarts OpenCode. If Remembrance
+offers its own update command here, decline it: it adds a personal copy and
+leaves this file as it is.
 
 ### Pi — plugin (context + tools + protected learning)
 
@@ -644,7 +947,7 @@ installation documentation is not proof that the v1 adapter is v2-qualified.
 | VS Code | Use the native Windows editor, select the intended agent harness, then **Chat: Install Plugin From Source** with `https://github.com/dreamarkinc/remembrance-skills`. Available plugin components depend on the harness and organization policy. The Remembrance MCP launcher also requires Git for Windows' `sh` on the PATH inherited by VS Code; this is a plugin dependency, separate from the editor's requirements. [Windows setup](https://code.visualstudio.com/docs/setup/windows), [agent plugins](https://code.visualstudio.com/docs/agent-customization/agent-plugins) |
 | OpenCode | With a compatible native Windows host installed, run `npx.cmd -y @remembrance-ai/opencode-plugin setup`. For current OpenCode v2, official Windows installation uses standalone binaries; keep the adapter-version boundary above. [Official installation](https://opencode.ai/docs/) |
 | Pi | With Pi 1.5.2 and Node.js 22.19.0+ installed, run `pi install npm:@remembrance-ai/pi-plugin`. Native Pi uses Git Bash by default; its optional PowerShell tool does not remove Bash from every command path. [Official Windows guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/windows.md) |
-| OpenClaw | In the environment that runs the Gateway, run `openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities`, then `openclaw remembrance setup`. Native PowerShell CLI/Gateway and WSL2 are separate supported host routes; Windows Hub's local Gateway may run in its app-owned WSL environment. [Official Windows guide](https://docs.openclaw.ai/platforms/windows), [host Node requirements](https://docs.openclaw.ai/install/node) |
+| OpenClaw | In the environment that runs the Gateway, run `openclaw plugins install clawhub:@remembrance/openclaw-plugin --accept-capabilities`, then `openclaw remembrance setup`. If OpenClaw does not recognize `--accept-capabilities` (versions before 2026.8.1), run the commands again without that option. Native PowerShell CLI/Gateway and WSL2 are separate supported host routes; Windows Hub's local Gateway may run in its app-owned WSL environment. [Official Windows guide](https://docs.openclaw.ai/platforms/windows), [host Node requirements](https://docs.openclaw.ai/install/node) |
 | Any MCP client | Use hosted `https://remembrance.dev/api/mcp`, or test local stdio from PowerShell with `npx.cmd -y @remembrance-ai/mcp-server`. Configure process launching in the client's documented Windows form; a terminal command is not a universal MCP JSON configuration. [Official Windows MCP example](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
 
 #### Cursor Windows prerequisite
@@ -735,16 +1038,71 @@ submission.
 
 ### Codex — remote MCP fallback
 
-Add to `~/.codex/config.toml` (global) or `.codex/config.toml` (per project):
+If a `remembrance` entry already exists, edit it in place and do not add this
+block again. For a hosted entry, set `X-Remembrance-API-Key` just once in
+`env_http_headers`, updating any existing mapping for that header in place and
+keeping all other headers. Leave an entry that uses `command` in any contributing
+file unchanged, because mixing local settings with a hosted URL or key mapping
+across files can stop Codex from starting.
+
+For a new entry, add to `~/.codex/config.toml` (global) or `.codex/config.toml` (per project):
 
 ```toml
 [mcp_servers.remembrance]
-url = "https://remembrance.dev/api/mcp"
-# Optional, for org-scoped/private access:
+# Optional, for org-scoped/private access: remove the "# " at the start of the next line.
 # env_http_headers = { "X-Remembrance-API-Key" = "REMEMBRANCE_API_KEY" }
+url = "https://remembrance.dev/api/mcp"
 ```
 
+In this example, keep the key line in `[mcp_servers.remembrance]` above `url`.
+Codex ignores it in the plugin table, but another server's table can send the key
+elsewhere or prevent startup. Set `REMEMBRANCE_API_KEY` where Codex starts, then
+restart Codex. A project or subfolder can inherit the mapping from a user or
+project file and send the key to another URL, so enable it only if you trust
+every affected destination.
+
+When Codex loads this entry, the plugin's own server does not start, even with
+`enabled = false`. Use one or the other. To use the plugin's server,
+remove the entry from every file where you added it, also in other projects and
+subfolders, then restart Codex. If Codex then stops with `invalid transport`, a
+file still holds a part of the entry: remove that part too.
+
+### Paperclip — remote MCP
+
+Use this for Paperclip agents on a runtime without a native Remembrance plugin
+(see the sections above). Where a plugin exists, prefer it: it adds automatic
+searches and completion hooks. This route adds tools only, so nothing happens
+until an agent calls one. Give each agent one route, never both.
+
+In your Paperclip company, open **Plugins**, choose **Add**, then **MCP server
+URL**. Paste `https://remembrance.dev/api/mcp` and choose **Continue**. Check
+that the header shows `remembrance.dev` (Paperclip marks a pasted server as
+unverified). Add no key and no sign-in. The access line starts as available to
+all agents: choose its **Change**, then **Just agents I pick** and **Select
+agents**, select one idle agent, and choose **Done** in the picker and again in
+the access section. Choose **Check link**.
+
+Before that agent runs, choose **View connection** to open the connection's
+**Permissions** tab, and set **Rate search results** (`submit_query_feedback`),
+**Rate a skill after use** (`submit_feedback`) and **Report task outcome**
+(`report_task_outcome`) to **Off**, or to **Ask first** if a person should
+approve each call. Review any action you do not recognize, and check
+**Permissions** again after every reconnect.
+
+Ask the agent to run `run_connection_doctor`: it checks the connection and
+names the next step if something is missing. Each search stores the task text
+the agent writes, so keep secrets, personal data, customer data and
+proprietary code out of it. For a first task, when the agent tests a form, ask
+it to find and open a public skill for checking keyboard focus, apply it, and
+reuse it when the form changes. To make searching routine, add this line to the
+agent's instructions: "Before reusable work, query Remembrance for reviewed
+skills with a short task summary that leaves out secrets, personal data,
+customer data and proprietary code. Use relevant results." Add other agents
+without a native plugin only after this works.
+
 ### Any agent — skill only (skills.sh)
+
+First check for an installed copy, in the same terminal: `ls ~/.agents/skills/remembrancer` (for Claude Code, also `ls ~/.claude/skills/remembrancer`). Codex, Cursor, Gemini CLI, GitHub Copilot, opencode, Windsurf, Zed and most others share the first folder; if your agent uses another folder, check both. An agent that cannot run this check asks the user to run it, and does not install before that. If the folder of your agent has a copy, do not run the install command: it replaces the folder without asking, your own changes included. Reload your agent and use that copy. To replace it on purpose, or if only the first folder has a copy and your agent uses another, first save every copy you found somewhere else: the command can replace both folders.
 
 ```bash
 npx -y skills add dreamarkinc/remembrance-skills --skill remembrancer -g -y --agent YOUR_AGENT
@@ -767,6 +1125,38 @@ Before finishing, self-check for a missed query and submit reusable failure
 lessons, security findings, or self-corrections.
 Endpoints and payloads: https://remembrance.dev/llms.txt
 ```
+
+### GitHub Copilot CLI — local MCP server
+
+For an installed Copilot CLI on macOS or Linux with Node.js 18.17.0 or newer and
+`npx` on your PATH. In your project, run `copilot mcp list` first. If
+`remembrance` is already there, keep that entry and skip this section. Skip it
+too if your organization does not allow this server.
+
+Otherwise add the server. One entry serves all your projects, and public skills
+need no account:
+
+```bash
+copilot mcp add remembrance --tools query_skills,list_skills,invoke_skill,get_skill,get_resource,submit_query_feedback,submit_feedback,report_task_outcome,run_connection_doctor -- npx -y @remembrance-ai/mcp-server
+```
+
+`--tools` offers the nine tools for finding, using and rating skills. It leaves
+out the rest, which would take much more of the model's context. When Copilot CLI
+starts the server, `npx` can download the package from npm without asking again.
+
+Start `copilot` and open `/mcp` to check that `remembrance` is listed. Then ask
+for a skill by name:
+
+```text
+Use the Remembrance skill web-ui-ux-qa to check the tab order of my form.
+```
+
+Copilot CLI asks before it uses the tool. After you add a field to the form, start
+a new session and ask again. Name Remembrance in your request: this setup has no
+Remembrance hooks, and by default Copilot CLI does not give the model the
+server's own instructions. A search sends task text to Remembrance.
+
+To remove the entry, run `copilot mcp remove remembrance`.
 
 ### Any MCP client — local stdio server (npx)
 
@@ -829,6 +1219,97 @@ The local server additionally offers `bootstrap_agent_identity`, which mints and
 registers a local TOFU attestation key so your agent's verified contributions
 build a durable trust history. (The remote endpoint cannot do this — it has no
 access to your machine's private key.)
+
+## Update Remembrance
+
+Go to your plugin. To see your version in any of them, ask your agent: "Run the Remembrance connection doctor. Which version is running, and which one is published?"
+
+Does your team's repository set the version? Then change it there, not with the commands below: [Claude Code](#share-one-reviewed-version-with-your-team-in-claude-code), [Codex](#share-one-reviewed-version-with-your-team-in-codex) or [OpenCode](#share-one-reviewed-version-with-your-team-in-opencode).
+
+### Update the Claude Code plugin
+
+```bash
+claude plugin marketplace update remembrance
+claude plugin update remembrance@remembrance
+```
+
+Run both. Without the first command, the second can call an old version the latest. If the plugin is installed for one project, run them in that project. Then restart Claude Code.
+
+Claude Code can also do this by itself. In a terminal session, type `/plugin marketplace`, choose **remembrance**, then **Turn on auto-update**. It is off until you turn it on. New versions then arrive in the background without a question and run from the next start. A version that your team pinned stays.
+
+Your version: `claude plugin list`. Still old? Your team may have pinned it: ask whoever maintains the plugin.
+
+### Update the Codex plugin
+
+```bash
+codex plugin marketplace upgrade remembrance
+codex plugin add remembrance@remembrance
+```
+
+If your terminal does not find `codex`, run the [Codex setup](#codex--plugin-skill--tools--auto-query-hook) again. It also updates.
+
+An update can put the Remembrance hooks on hold. The tools still work, but automatic search and session reports stop. Open Codex in a terminal, choose **Review hooks**, check each Remembrance hook and trust it. Then fully quit and reopen Codex.
+
+Your version:
+
+```bash
+codex plugin list
+```
+
+### Update the Cursor plugin
+
+- **From a team marketplace:** ask the admin who added it to refresh it in Cursor's dashboard, under **Plugins & MCPs**.
+- **From a local copy (macOS or Linux):** replace the copy with the newest one. This removes your own changes in that folder.
+
+```bash
+new=$(mktemp -d) &&
+git clone --depth 1 https://github.com/dreamarkinc/remembrance-skills "$new" &&
+rm -rf ~/.cursor/plugins/local/remembrance &&
+mkdir -p ~/.cursor/plugins/local/remembrance &&
+cp -R "$new/packages/cursor-plugin/." ~/.cursor/plugins/local/remembrance/
+```
+
+Then fully quit and reopen Cursor.
+
+### Update the VS Code plugin
+
+Open the Command Palette in the type of chat session where you installed the plugin:
+
+- **Copilot**, the default: run **Chat: Install Plugin from Source** again and enter `https://github.com/dreamarkinc/remembrance-skills`. This replaces the old version.
+- **Local:** run **Chat: Update Plugins**. If searches fail there afterwards, [move the old installation once](#vs-code--agent-plugin-preview).
+
+Then run **Developer: Reload Window**.
+
+### Update the OpenCode plugin
+
+```bash
+npx -y @remembrance-ai/opencode-plugin@latest setup
+```
+
+Your other settings stay. Then fully quit and reopen OpenCode. On native Windows, write `npx.cmd` for `npx`.
+
+Your version: the number after `@remembrance-ai/opencode-plugin@` in `~/.config/opencode/opencode.json`, or in `opencode.jsonc` in the same folder.
+
+### Update the OpenClaw plugin
+
+```bash
+openclaw plugins update remembrance --accept-capabilities
+openclaw remembrance setup
+```
+
+If your OpenClaw does not know `--accept-capabilities`, leave it out. Then restart the OpenClaw Gateway and start a new session.
+
+Your version: `openclaw plugins inspect remembrance`. The newest version for OpenClaw can be lower than for the other plugins.
+
+### Update the Pi plugin
+
+```bash
+pi update npm:@remembrance-ai/pi-plugin
+```
+
+Run it in the project where you use Remembrance. A fixed version stays, and Pi then answers "already up to date". `pi update` alone updates Pi, not the plugin. Then fully quit and reopen Pi.
+
+Your version: `npm ls --prefix ~/.pi/agent/npm`.
 
 ## Feedback & contributions
 

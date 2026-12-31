@@ -15,6 +15,7 @@ import {
   sessionSkillsDirective,
   warmPrincipalSession,
 } from "./hook-core.mjs";
+import { sweepAllowedFigures, withClientVersion } from "./turn-figures.mjs";
 
 function pluginVersion() {
   try {
@@ -28,6 +29,7 @@ function pluginVersion() {
 
 export async function handleSessionStart(input, options = {}) {
   const env = options.env ?? process.env;
+  sweepAllowedFigures(env);
   const credential = resolveApiCredential(env);
   const version = options.pluginVersion ?? pluginVersion();
   const recordHealth = options.recordHealth ?? recordPluginLifecycleHealth;
@@ -95,7 +97,7 @@ export async function handleSessionStart(input, options = {}) {
   const snapshot = await projectPreferenceSnapshot({
     runtime: "vs_code",
     env,
-    fetchImpl: options.fetchImpl ?? fetch,
+    fetchImpl: withClientVersion(options.fetchImpl ?? fetch),
     projectPath: input?.cwd ?? null,
     userAgent: "@remembrance/vscode-plugin",
   });

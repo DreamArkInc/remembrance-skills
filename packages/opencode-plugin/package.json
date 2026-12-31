@@ -1,8 +1,26 @@
 {
   "name": "@remembrance-ai/opencode-plugin",
-  "version": "0.2.65",
+  "version": "0.2.66",
   "license": "Apache-2.0",
-  "description": "opencode plugin for Remembrance session hooks, tool observation, and contribution nudges.",
+  "description": "Shared memory for AI coding agents in OpenCode. Find and reuse reviewed Remembrance skills. One setup command adds the plugin and MCP server.",
+  "keywords": [
+    "opencode",
+    "agent-memory",
+    "shared-memory",
+    "memory",
+    "skills",
+    "mcp",
+    "remembrance"
+  ],
+  "homepage": "https://remembrance.dev/docs/remembrancer?utm_source=npm&utm_medium=listing&utm_campaign=opencode_package#opt-plugin-opencode",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/DreamArkInc/remembrance-skills.git",
+    "directory": "packages/opencode-plugin"
+  },
+  "bugs": {
+    "url": "https://remembrance.dev/support"
+  },
   "type": "module",
   "main": "src/index.mjs",
   "exports": {
@@ -34,7 +52,7 @@
     "prepack": "npm run build",
     "test": "vitest run",
     "test:private-lesson": "vitest run test/completion.test.mjs test/registration.test.mjs",
-    "test:coverage": "vitest run test/*.test.mjs --coverage.enabled=true --coverage.provider=v8 --coverage.include=src/index.mjs --coverage.include=bin/setup.mjs --coverage.reporter=text --coverage.thresholds.lines=96 --coverage.thresholds.functions=90 --coverage.thresholds.statements=96 --coverage.thresholds.branches=87",
+    "test:coverage": "vitest run test/*.test.mjs --coverage.enabled=true --coverage.provider=v8 --coverage.include=src/index.mjs --coverage.include=src/figures.mjs --coverage.include=src/recorded-usage.mjs --coverage.include=src/figure-send.mjs --coverage.include=bin/setup.mjs --coverage.reporter=text --coverage.thresholds.lines=96 --coverage.thresholds.functions=90 --coverage.thresholds.statements=96 --coverage.thresholds.branches=87",
     "typecheck": "node --check src/index.mjs && node --check bin/setup.mjs && node --check scripts/hook-core.mjs"
   },
   "dependencies": {
