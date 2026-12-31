@@ -1,6 +1,6 @@
 {
   "name": "@remembrance-ai/opencode-plugin",
-  "version": "0.2.66",
+  "version": "0.2.67",
   "license": "Apache-2.0",
   "description": "Shared memory for AI coding agents in OpenCode. Find and reuse reviewed Remembrance skills. One setup command adds the plugin and MCP server.",
   "keywords": [

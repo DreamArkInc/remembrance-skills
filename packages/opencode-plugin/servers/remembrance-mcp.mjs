@@ -72730,7 +72730,7 @@ function inspectPrivateLearningOutbox2(input, dependencies = {}) {
 }
 var MAX_REMOTE_RESPONSE_BYTES = 4 * 1024 * 1024;
 var DOCTOR_PROBE_TIMEOUT_MS = 7500;
-var SERVER_VERSION = true ? "0.2.66" : "0.0.0-dev";
+var SERVER_VERSION = true ? "0.2.67" : "0.0.0-dev";
 var tools2 = toolDefinitions;
 var doctorCliRequested = process.argv[2] === "doctor";
 var nativeContextCliRequested = process.argv[2] === "--native-context";
@@ -73887,11 +73887,25 @@ async function deliverPrivateSkillDraft(draftId, access, mode, transport, origin
     processing_state: body.verification ? "queued_for_verification" : "already_queued",
     visibility: "organization_private",
     owner_scope: "organization",
+    ...privateSkillCompletionReference(body, completion),
     ...selected.candidate.token_estimate ? {
       token_estimate_recorded: body.token_estimate_recorded === true ? true : null
     } : {},
     ...origin === "submit" && body.created !== false && body.verification ? { search_availability: PRIVATE_SKILL_SEARCH_AVAILABILITY } : {}
   });
+}
+function privateSkillCompletionReference(body, completion) {
+  const ref = body.authored_completion;
+  const id2 = body.public_id;
+  if (body.created !== true || !isRecord12(ref) || ref.contract_version !== PRIVATE_SKILL_COMPLETION_VERSION || ref.acceptance !== "accepted_private_candidate" || ref.status_endpoint !== "/api/v1/agent/private-skill-completion/status" || typeof id2 !== "string" || !/^ipub_[a-f0-9]{18}$/u.test(id2) || ref.public_id !== id2 || completion.public_id_hash !== hashValue(id2)) return {};
+  return {
+    authored_completion: {
+      contract_version: PRIVATE_SKILL_COMPLETION_VERSION,
+      public_id: id2,
+      acceptance: ref.acceptance,
+      status_endpoint: ref.status_endpoint
+    }
+  };
 }
 function privateSkillRetryGate(draft) {
   if (draft.state === "awaiting_authorization") {

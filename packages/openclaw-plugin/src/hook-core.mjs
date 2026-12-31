@@ -8575,9 +8575,9 @@ export function recordValueEpisodeSurface(
   env = process.env,
 ) {
   if (!episode?.query_id) return false;
-  const records = readValueEpisodeSurfaces(sessionId, env).filter(
-    (item) => item.query_id !== episode.query_id,
-  );
+  const existing = readValueEpisodeSurfaces(sessionId, env);
+  if (existing.some((item) => item.query_id === episode.query_id && item.reported_at)) return true;
+  const records = existing.filter((item) => item.query_id !== episode.query_id);
   records.push(episode);
   return writeValueEpisodeSurfaces(
     sessionId,
@@ -8659,6 +8659,24 @@ export function markValueEpisodeSelection(
   record.selected_result_ids = [
     ...new Set([...record.selected_result_ids, resultId]),
   ].slice(0, 3);
+  return writeValueEpisodeSurfaces(sessionId, records, env);
+}
+
+// The service accepts one terminal outcome per query. Only its own matching
+// receipt can retire the Stop hook's fallback for a worker-reported outcome.
+export function observeTaskOutcome(sessionId, args, response, env = process.env) {
+  const result = singleToolResult(response);
+  const body = result?.body;
+  if (
+    result?.ok !== true || ![200, 201].includes(result.status) ||
+    typeof body?.outcome_id !== "string" || !/^out_[a-f0-9]{24}$/u.test(body.outcome_id) ||
+    !args?.query_id || body.query_id !== args.query_id ||
+    !["completed", "abandoned"].includes(body.status) || body.status !== args.status
+  ) return false;
+  const records = readValueEpisodeSurfaces(sessionId, env);
+  const episode = records.find(item => item.query_id === body.query_id);
+  if (!episode || episode.reported_at) return false;
+  episode.reported_at = new Date().toISOString();
   return writeValueEpisodeSurfaces(sessionId, records, env);
 }
 
@@ -8765,16 +8783,42 @@ function clientTimeIdentity(input, host) {
   return typeof id === "string" && id.length ? sha256Hex(id).slice(0, 32) : null;
 }
 
-export function reportIdFromToolResponse(name, args, response) {
+// The desktop host can omit the separator after the MCP server name.
+export function reportToolName(name) {
+  return String(name).replace(/^(?:mcp__(?:plugin_remembrance_remembrance|remembrance)(?:__)?|remembrance[._])/u, "");
+}
+
+function singleToolResult(response) {
   try {
     if (toolResponseIndicatesFailure(response)) return null;
     const blocks = Array.isArray(response) ? response : response?.content;
     if (!Array.isArray(blocks) || blocks.length !== 1 || blocks[0]?.type !== "text") return null;
-    const data = JSON.parse(blocks[0].text);
-    const tool = String(name).replace(
-      /^(?:mcp__(?:plugin_remembrance_remembrance|remembrance)__|remembrance[._])/,
-      "",
-    );
+    return JSON.parse(blocks[0].text);
+  } catch {
+    return null;
+  }
+}
+
+export function reportIdFromToolResponse(name, args, response) {
+  try {
+    const data = singleToolResult(response);
+    const tool = reportToolName(name);
+    if (tool === "submit_private_skill_candidate" || tool === "retry_private_skill_candidate") {
+      const ref = data?.authored_completion;
+      if (
+        data?.status !== "accepted_private_candidate" || data.state !== "submitted" ||
+        data.retained_locally === true ||
+        (data.owner_scope != null && data.owner_scope !== "organization") ||
+        (data.visibility != null && data.visibility !== "organization_private") ||
+        typeof data.draft_id !== "string" || !/^psd_[A-Za-z0-9_-]{8,96}$/u.test(data.draft_id) ||
+        args?.draft_id !== data.draft_id ||
+        ref?.contract_version !== "private-skill-completion-v1" ||
+        ref.acceptance !== "accepted_private_candidate" ||
+        ref.status_endpoint !== "/api/v1/agent/private-skill-completion/status"
+      ) return null;
+      return typeof ref.public_id === "string" && /^ipub_[a-f0-9]{18}$/u.test(ref.public_id)
+        ? ref.public_id : null;
+    }
     if (tool === "submit_private_lesson_candidate" || tool === "retry_private_lesson_candidate") {
       const receipt = data?.receipt?.payload;
       if (

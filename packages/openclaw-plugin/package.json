@@ -1,6 +1,6 @@
 {
   "name": "@remembrance/openclaw-plugin",
-  "version": "0.2.66",
+  "version": "0.2.67",
   "private": true,
   "license": "Apache-2.0",
   "description": "Shared memory for coding agents in OpenClaw. Reuse reviewed public skills without a key. Private team memory requires an organization key.",

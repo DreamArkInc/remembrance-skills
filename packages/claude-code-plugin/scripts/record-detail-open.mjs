@@ -4,6 +4,8 @@ import process from "node:process";
 import {
   clientTimeObserveReport,
   reportIdFromToolResponse,
+  observeTaskOutcome,
+  reportToolName,
   parseHookInputJson,
   agentLedgerIdFor,
   bindPrivateSkillNativeCapture,
@@ -67,6 +69,10 @@ export async function handlePostToolUse(input, options = {}) {
   if (toolFailed(input)) return { cleared: false, why: "tool_failed" };
   const name = toolName(input);
   const normalizedName = String(name).toLowerCase();
+  if (reportToolName(normalizedName) === "report_task_outcome") {
+    const recorded = observeTaskOutcome(sessionId, toolArguments(input), toolResponse(input), env);
+    return { recorded, cleared: false, why: recorded ? "task_outcome_reported" : "task_outcome_unconfirmed" };
+  }
   if (normalizedName.endsWith("query_skills")) {
     const response = toolResponse(input);
     if (queryResponseHasMatches(response)) {
